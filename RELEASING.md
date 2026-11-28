@@ -10,8 +10,8 @@ Aegis ships monthly on the **2nd Monday of the month** (`R` = release day). Feat
 |---|---|---|
 | **Feature Freeze** | R-7 (1st Mon) | Cut `release/X.Y` from `main`; only blocker fixes from here. |
 | **Stabilise** | R-7 to R-3 | Smoke tests, vulnerability and licence scans, fix blockers on the release branch. |
-| **Code Freeze + go/no-go** | R-3 (Fri) | Every release gate checked; the go/no-go call is recorded in the release issue. |
-| **Release day** | R (2nd Mon) | Tag, publish to PyPI and GitHub Releases, verify install, announce. |
+| **Code Freeze** | R-3 (Fri) | Freeze the release branch — every gate checked, only blocker fixes from here. |
+| **Release day + go/no-go** | R (2nd Mon) | Make the go/no-go call (recorded in the release issue); if go, tag, publish to PyPI and GitHub Releases, verify install, announce. |
 | **Monitor** | R+1 to R+5 | Watch for regressions, hotfix if needed, retro. |
 
 If `R` falls on a Singapore public holiday, release day moves to the next working day; the other milestones keep their dates.

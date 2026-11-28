@@ -12,7 +12,8 @@ body:
         full process.
 
         Open this at **Feature Freeze** (R-7) and keep it updated through Release day.
-        The **go/no-go decision is recorded as a comment on this issue at Code Freeze (R-3)**.
+        The **go/no-go decision is recorded as a comment on this issue on Release day (R)**,
+        right before publishing.
 
         > [!NOTE]
         > If a no-go is caused by an **embargoed security fix**, record it here as
