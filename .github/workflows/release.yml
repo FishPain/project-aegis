@@ -15,7 +15,7 @@ on:
         options: [patch, minor, major]
         default: patch
       version:
-        description: "Explicit version instead of a bump, e.g. 1.4.0 or 1.4.0rc1 (optional)"
+        description: "Explicit version instead of a bump, e.g. 1.4.0 (optional)"
         type: string
         required: false
 
@@ -33,10 +33,7 @@ jobs:
     # Only release from release/* branches.
     if: startsWith(github.ref, 'refs/heads/release/')
     runs-on: ubuntu-latest
-    # Environment name comes from the repo variable RELEASE_ENVIRONMENT. Its
-    # protection rules (required reviewers, allowed branches) and secrets live
-    # in repo settings, so they cannot be bypassed by editing this file.
-    environment: ${{ vars.RELEASE_ENVIRONMENT }}
+    environment: "pypi:sap-aegis"
     steps:
       - name: Require admin role
         env:
@@ -95,6 +92,15 @@ jobs:
           echo "old=$OLD" >> "$GITHUB_OUTPUT"
           echo "version=$NEW" >> "$GITHUB_OUTPUT"
           echo "tag=v$NEW" >> "$GITHUB_OUTPUT"
+
+      - name: Require changelog entry
+        env:
+          NEW: ${{ steps.version.outputs.version }}
+        run: |
+          grep -q "^## \[$NEW\]" CHANGELOG.md || {
+            echo "::error::No '## [$NEW]' section in CHANGELOG.md. Add it before releasing."
+            exit 1
+          }
 
       - name: Work out release metadata
         id: meta
