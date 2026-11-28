@@ -94,6 +94,10 @@ Key rules:
 When you change `src/`, update the matching docs under `docs/` in the same PR
 (validator pages, `guard.md`/`mutation-guard.md`, `mkdocs.yml` nav, `CHANGELOG.md`).
 
+## Releasing
+
+Maintainer process, release calendar, and versioning policy: see [RELEASING.md](RELEASING.md).
+
 ## Issues and Planning
 
 * We use GitHub issues to track bugs and enhancement requests.
