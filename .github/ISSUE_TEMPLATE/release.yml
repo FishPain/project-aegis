@@ -1,0 +1,65 @@
+name: Release tracking / go-no-go
+description: Maintainers only — track a release, its stabilisation checklist, and the go/no-go call.
+title: "release: v<X.Y.Z>"
+labels:
+  - release
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Maintainer checklist for a monthly release. See
+        [RELEASING.md](https://github.com/SAP/project-aegis/blob/main/RELEASING.md) for the
+        full process.
+
+        Open this at **Feature Freeze** (R-7) and keep it updated through Release day.
+        The **go/no-go decision is recorded as a comment on this issue on Release day (R)**,
+        right before publishing.
+
+        > [!NOTE]
+        > If a no-go is caused by an **embargoed security fix**, record it here as
+        > "pending security fix" **without details** until the fix has shipped.
+  - type: input
+    attributes:
+      label: Target version
+      placeholder: "1.0.0"
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Target release date
+      description: The 2nd Monday of the month (or the next working day if it is a Singapore public holiday).
+      placeholder: "2026-12-14"
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Milestone
+      description: Link to the GitHub Milestone whose issues/PRs define this release's scope.
+      placeholder: "https://github.com/SAP/project-aegis/milestone/N"
+    validations:
+      required: false
+  - type: checkboxes
+    attributes:
+      label: Release gates
+      description: Confirm each before calling go. Leave unchecked and note the blocker below if not met.
+      options:
+        - label: "`release/X.Y` cut from `main`"
+        - label: "`CHANGELOG.md` updated with a dated `## [X.Y.Z]` section"
+        - label: All tests green on the release branch
+        - label: Vulnerability scan clean (or findings triaged as non-blocking)
+        - label: Licence scan clean
+        - label: Docs updated (validator pages, nav) and build passes
+        - label: No open blocker issues
+  - type: textarea
+    attributes:
+      label: Open blockers
+      description: List anything still blocking the release, one per line, with issue/PR links.
+      placeholder: "- #123 XssDetector false negative on ..."
+    validations:
+      required: false
+  - type: textarea
+    attributes:
+      label: Notes
+      description: Anything else relevant to this release (risks, rollout concerns, follow-ups).
+    validations:
+      required: false

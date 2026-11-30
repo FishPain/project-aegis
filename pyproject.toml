@@ -3,11 +3,9 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-# TODO(pre-PyPI-release): the approved PyPI distribution name is kept out of the public repo
-# until just before the first PyPI release, to prevent name squatting (OSPO §9). Set it here then.
-name = "aegis-placeholder"
-version = "1.0.0"
-description = "Open-core guardrail library for A2A agent executors"
+name = "sap-aegis"
+version = "0.1.0"
+description = "Guardrails for AI Systems. Validate what goes in, sanitize what comes out."
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.13"
