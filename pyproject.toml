@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "sap-aegis"
-version = "0.1.0"
+version = "1.0.0"
 description = "Guardrails for AI Systems. Validate what goes in, sanitize what comes out."
 readme = "README.md"
 license = "Apache-2.0"
