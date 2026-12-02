@@ -32,7 +32,7 @@ adapt; the SAP SDK is not an Aegis dependency (install `sap-cloud-sdk` yourself)
 
 All examples require:
 - Python >= 3.13
-- the `aegis` package installed — see [Installation](../docs/installation.md) (from source until the first PyPI release)
+- the `aegis` package installed (`pip install sap-aegis`) — see [Installation](../docs/installation.md)
 
 ## Running Examples
 
