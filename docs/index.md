@@ -87,8 +87,8 @@ final_response = result.output if result.was_mutated else agent_response   # str
 
 ## Install
 
-See [Installation](installation.md) for the different ways to install the package — from
-source today, and from PyPI once the first release is published.
+See [Installation](installation.md) for the different ways to install the package — from PyPI
+(`pip install sap-aegis`), a vendored wheel, the Git URL, or from source.
 
 ---
 

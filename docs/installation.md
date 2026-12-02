@@ -1,9 +1,5 @@
 # Installation
 
-<!-- TODO(pre-PyPI-release): replace every `<PYPI_PACKAGE_NAME>` placeholder below with the
-approved PyPI distribution name and restore Method 1 as the primary/recommended install — just
-before the first PyPI release, to avoid disclosing the name early (OSPO §9). -->
-
 `aegis` requires **`a2a-sdk`** (`>=0.3.20,<2`) and works with both the 0.3.x and 1.x majors. A single install works against either — Aegis detects the installed SDK at import time. See [the a2a-sdk v1 migration notes](a2a-v1-migration.md) for the API differences between the two.
 
 Aegis ships the engine (`Guard`, `MutationGuard`), a set of built-in validators (see
@@ -11,9 +7,8 @@ Aegis ships the engine (`Guard`, `MutationGuard`), a set of built-in validators 
 `MutationValidator` protocols, `BaseValidator` / `BaseMutationValidator`) so you can write
 your own too (see [Custom Validators](custom-validators.md)).
 
-Until the first release, install **from the repository** (Method 3) or **from source**
-(Method 4). A PyPI package will be the recommended install from the first release onward
-(Method 1).
+The recommended install is **from PyPI** (Method 1). Use **the Git URL** (Method 3) when you
+need unreleased changes, or install **from source** (Method 4) if you are contributing.
 
 ## Optional extras
 
@@ -34,18 +29,16 @@ There are four ways to consume `aegis`, depending on your context:
 
 ## Method 1 — PyPI (recommended)
 
-> **Available from the first release.** Until then, use Method 3 or 4. The PyPI distribution
-> name is published with the first release; the `<PYPI_PACKAGE_NAME>` placeholder below marks
-> where it goes.
+The package is published to PyPI as [`sap-aegis`](https://pypi.org/project/sap-aegis/):
 
 ```bash
-pip install <PYPI_PACKAGE_NAME>
+pip install sap-aegis
 ```
 
 Pin it in `requirements.txt`:
 
 ```txt
-<PYPI_PACKAGE_NAME>==1.0.0
+sap-aegis==1.0.0
 requests==2.31.0
 # ... other packages
 ```
@@ -57,7 +50,7 @@ pip install -r requirements.txt
 If your project uses `uv`:
 
 ```bash
-uv add <PYPI_PACKAGE_NAME>
+uv add sap-aegis
 ```
 
 In a `Dockerfile`, install from the committed `requirements.txt` — no credentials needed:
@@ -92,7 +85,7 @@ Or copy the `.whl` file manually from the release assets.
 your-app/
   vendor/
     wheels/
-      <pypi_package_name>-1.0.0-py3-none-any.whl
+      sap_aegis-1.0.0-py3-none-any.whl
   requirements.txt
   Dockerfile
 ```
@@ -100,7 +93,7 @@ your-app/
 **Step 3 — Reference it in `requirements.txt`:**
 
 ```txt
-./vendor/wheels/<pypi_package_name>-1.0.0-py3-none-any.whl
+./vendor/wheels/sap_aegis-1.0.0-py3-none-any.whl
 ```
 
 **Step 4 — Install locally or in Docker:**
@@ -145,7 +138,7 @@ pip install -e ".[dev]"
 ## Updating to a new version
 
 ```bash
-pip install --upgrade <PYPI_PACKAGE_NAME>
+pip install --upgrade sap-aegis
 ```
 
 If using the vendored wheel approach: download the new `.whl` from the GitHub Release, replace the old one in `vendor/wheels/`, update the path in `requirements.txt` if the version changed, and commit both together.
@@ -154,7 +147,7 @@ If using the vendored wheel approach: download the new `.whl` from the GitHub Re
 
 ## Releasing a new version (maintainers only)
 
-Releases publish to PyPI via [OIDC trusted publishing](https://docs.pypi.org/trusted-publishers/). The automated release workflow is configured once the project is public; once in place, it runs on every published GitHub Release.
+Releases publish to PyPI via [OIDC trusted publishing](https://docs.pypi.org/trusted-publishers/). The automated release workflow runs on every published GitHub Release.
 
 **Step 1 — Bump the version in `pyproject.toml`:**
 

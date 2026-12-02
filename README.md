@@ -2,9 +2,11 @@
 
 **Guardrails for AI Systems. Validate what goes in, sanitize what comes out.**
 
-<!-- TODO(pre-PyPI-release): re-add the PyPI version and Python-versions badges once the package is published to PyPI. -->
+[![PyPI version](https://img.shields.io/pypi/v/sap-aegis.svg)](https://pypi.org/project/sap-aegis/)
+[![Python versions](https://img.shields.io/pypi/pyversions/sap-aegis.svg)](https://pypi.org/project/sap-aegis/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![REUSE status](https://api.reuse.software/badge/github.com/SAP/project-aegis)](https://api.reuse.software/info/github.com/SAP/project-aegis)
+[![Tests](https://github.com/SAP/project-aegis/actions/workflows/test.yml/badge.svg)](https://github.com/SAP/project-aegis/actions/workflows/test.yml)
 
 ![aegis demo](examples/demo.gif)
 
@@ -57,14 +59,14 @@ You need a flexible guardrail, tailored to your exact business requirements. Her
 
 ## Requirements & Setup
 
-Requires **Python ≥ 3.13**. Until the first release, install from the repository:
+Requires **Python ≥ 3.13**. Install from PyPI:
 
 ```bash
-pip install git+https://github.com/SAP/project-aegis.git
+pip install sap-aegis
 ```
 
-A published PyPI package will be the recommended install from the first release onward; see
-[Installation](docs/installation.md). Aegis pulls `a2a-sdk` (works with 0.3.x and 1.x), `nh3`,
+See [Installation](docs/installation.md) for other methods (vendored wheel, Git URL, from
+source). Aegis pulls `a2a-sdk` (works with 0.3.x and 1.x), `nh3`,
 `jsonschema`, `defusedxml`, and `opentelemetry-api`.
 
 ---
