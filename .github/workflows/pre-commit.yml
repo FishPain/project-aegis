@@ -1,0 +1,116 @@
+name: pre-commit
+
+# Enforces the pre-commit hooks server-side so a contributor who never ran
+# `pre-commit install` locally cannot bypass them. lint.yml already runs
+# ruff + pyright against the uv.lock-pinned versions; this adds the file-hygiene
+# hooks and the Conventional Commits check that the hooks would otherwise gate
+# only on a contributor's own machine.
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    # `edited` is included so retargeting a PR to a new base re-runs the checks:
+    # both the merge result the hooks see and the `BASE..HEAD` commit range the
+    # Conventional Commits gate reads depend on the base, and a base change fires
+    # only `edited`, not `synchronize`. The per-job `if` below drops the title/
+    # body `edited` events (which change neither) to avoid redundant runs.
+    types: [opened, synchronize, reopened, edited]
+
+permissions: {}
+
+jobs:
+  pre-commit:
+    name: pre-commit hooks
+    runs-on: ubuntu-latest
+    # Skip only the no-op case: an `edited` event that did not change the base
+    # (title/body edit). `changes.base.ref.from` is set solely on a base change.
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.action != 'edited' ||
+      github.event.changes.base.ref.from
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+
+      - name: Install uv
+        # SHA-pinned, matching lint.yml/test.yml. We run pre-commit through uv
+        # rather than pre-commit/action on purpose: that wrapper internally used
+        # a floating actions/cache@v4 and an unpinned `pip install pre-commit`,
+        # so CI would execute code this repo never pinned. Running from uv.lock
+        # pins the pre-commit runner itself and the project dev dependencies.
+        # (The individual hook repos in .pre-commit-config.yaml are still pinned
+        # only by their mutable `rev:` tags, and their isolated environments live
+        # outside uv.lock — that is pre-commit's own versioning, not this job's.)
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2  # v10.3.3
+
+      - name: Install dev dependencies
+        # --locked asserts uv.lock matches pyproject.toml, so CI runs the exact
+        # pre-commit version (4.6.2) that was committed, not whatever is latest.
+        run: uv sync --locked --extra dev
+
+      - name: Run pre-commit hooks
+        # pyright is already enforced by lint.yml against the uv.lock-pinned
+        # version. pre-commit's pyright floats (additional_dependencies pins no
+        # version), so skip it here to avoid a second, differently-versioned
+        # run. Everything else (whitespace, EOF, yaml/toml, merge-conflict,
+        # large-files, debug-statements, ruff, ruff-format) runs.
+        env:
+          SKIP: pyright
+        run: uv run --no-sync pre-commit run --show-diff-on-failure --all-files
+
+  commit-messages:
+    name: Conventional Commits
+    # commit-msg is a pre-commit *stage* hook, so `pre-commit run` above does not
+    # exercise it. Validate each commit on the PR directly instead, reusing the
+    # same script the local commit-msg hook uses.
+    #
+    # Runs on every PR event except an `edited` that left the base unchanged:
+    # retargeting (an `edited` with `changes.base`) shifts BASE..HEAD and must
+    # re-check, but a title/body edit changes nothing here.
+    if: >-
+      github.event_name == 'pull_request' &&
+      (github.event.action != 'edited' || github.event.changes.base.ref.from)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # need the PR commit range
+
+      - name: Lint PR commit messages
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          # Resolve the range with an explicit guard, not a bare command
+          # substitution in `for`. A substitution placed directly in the loop
+          # would swallow a bad-revision failure: the loop would run zero times
+          # and the gate would pass without checking a single message. The
+          # `if !` test catches the failure independently of shell `set -e`
+          # nuances around command substitution in assignments.
+          if ! commits=$(git rev-list "$BASE..$HEAD"); then
+            echo "::error::Could not resolve commit range $BASE..$HEAD"
+            exit 1
+          fi
+          tmp="$(mktemp)"
+          fail=0
+          for sha in $commits; do
+            git log -1 --format=%B "$sha" > "$tmp"
+            if ! bash scripts/commit-msg-lint.sh "$tmp"; then
+              echo "::error::Non-conforming commit message: $sha"
+              fail=1
+            fi
+          done
+          exit "$fail"

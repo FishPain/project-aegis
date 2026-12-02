@@ -1,9 +1,15 @@
 # Run: pre-commit install --hook-type pre-commit --hook-type commit-msg
 default_install_hook_types: [pre-commit, commit-msg]
 
+# Hook repos are pinned to full commit SHAs, not the mutable tags pre-commit
+# accepts by default: pre-commit.yml runs these hooks in CI, so a repointed tag
+# would execute unreviewed code in our pipeline — the same risk we close for
+# GitHub Actions in the workflow files. The `# frozen:` comments record the
+# human-readable version; refresh both SHA and comment with
+# `pre-commit autoupdate --freeze` (or let Dependabot do it).
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: v5.0.0
+    rev: cef0300fd0fc4d2a87a85fa2093c6b283ea36f4b  # frozen: v5.0.0
     hooks:
       - id: trailing-whitespace
       - id: end-of-file-fixer
@@ -11,11 +17,21 @@ repos:
         args: [--unsafe]  # mkdocs.yml uses custom !!python/name tags
       - id: check-toml
       - id: check-merge-conflict
+        # Without this, the hook only scans during an active merge/rebase, so a
+        # committed conflict marker slips through a plain CI checkout. Force it
+        # to always scan.
+        args: [--assume-in-merge]
       - id: check-added-large-files
+        # --enforce-all checks every file, not just staged additions (a CI
+        # checkout stages nothing, so the default is a no-op here). The Unicode
+        # confusables source data is an intentional ~723 KB asset that generates
+        # the homoglyph map; exclude it so everything else stays under 500 KB.
+        args: [--enforce-all]
+        exclude: ^dev/data/unicode/confusables-.*\.txt$
       - id: debug-statements
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.16.4
+    rev: aab412d509121cb5f7533134b7e67f9fab59c682  # frozen: v0.16.4
     hooks:
       - id: ruff
         args: [--fix]

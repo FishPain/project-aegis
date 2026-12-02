@@ -56,3 +56,26 @@ Notes:
 
 - Patching an older `release/*` branch (a backport) publishes its docs without stealing the `latest` alias from a newer stable release.
 - Reruns are safe: PyPI publish uses `skip-existing`, and the tag/branch push is atomic.
+
+## Verifying release provenance
+
+Every release carries signed build provenance, so anyone can confirm a wheel or sdist was built by this repo's release workflow and not swapped or tampered with. Two attestations are produced for the same `dist/*` files:
+
+- **GitHub attestation** — the `Attest build provenance` step in `.github/workflows/release.yml` signs the artifacts via Sigstore and records the attestation in this repo's attestation store.
+- **PyPI attestation (PEP 740)** — `gh-action-pypi-publish` emits one to PyPI for the same files.
+
+Verify a downloaded artifact against the GitHub attestation:
+
+```bash
+gh attestation verify sap_aegis-X.Y.Z-py3-none-any.whl \
+  --repo SAP/project-aegis \
+  --signer-workflow SAP/project-aegis/.github/workflows/release.yml
+```
+
+`--repo` alone only asserts that *some* workflow in this repository signed the artifact; any other workflow that gained `attestations: write` could satisfy it. `--signer-workflow` requires the signature to come from `release.yml` specifically — the workflow gated by the admin-role and `pypi:sap-aegis` environment checks — so an artifact signed by any other path fails verification.
+
+To pin to the exact release branch as well, add `--source-ref refs/heads/release/X.Y` (the `release/*` branch the release was cut from). It is optional because the branch differs per release and `--signer-workflow` already establishes provenance.
+
+Verification matches the file's hash, so the same command works whether the file came from the GitHub Release or from PyPI.
+
+**One expected detail when reading the provenance:** the attestation records the commit the workflow *started from* — the `release/*` branch tip at dispatch — not the commit the `vX.Y.Z` tag points to. The two differ by exactly one commit, because the workflow creates the automated version-bump commit (and the tag) *during* the run, after it has already checked out and built. So the attested source revision is the **parent** of the tagged release commit. This is normal and not a sign of tampering.

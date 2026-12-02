@@ -1,8 +1,11 @@
 name: Lint & Type Check
 
 # Enforcing gate: Ruff format, Ruff lint, and pyright must pass on every
-# push/PR. Scoped to src/tests/scripts (all first-party Python), matching the
-# pre-commit hooks. Docs markdown code blocks are not gated here.
+# push/PR. Ruff covers all first-party Python (src, tests, scripts, examples);
+# pyright is scoped to src via pyproject.toml's [tool.pyright] include. Any
+# other tracked Python (e.g. the skill templates under .claude/) is ruff-checked
+# by pre-commit.yml, which runs the hooks on all files. Docs markdown code
+# blocks are not gated here.
 
 on:
   push:
@@ -21,10 +24,10 @@ jobs:
       contents: read
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
 
@@ -42,10 +45,10 @@ jobs:
         run: uv sync --locked --extra dev
 
       - name: Ruff format check
-        run: uv run ruff format --check src tests scripts
+        run: uv run ruff format --check src tests scripts examples
 
       - name: Ruff lint
-        run: uv run ruff check --output-format=github src tests scripts
+        run: uv run ruff check --output-format=github src tests scripts examples
 
       - name: Pyright
         run: uv run pyright

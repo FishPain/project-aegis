@@ -23,7 +23,6 @@ from __future__ import annotations
 # imports/role names are unresolvable to the type checker. Only the matching
 # branch runs. Same rationale as aegis.a2a._compat.
 # pyright: reportMissingImports=false, reportAttributeAccessIssue=false
-
 import logging
 from collections.abc import Awaitable, Callable
 
@@ -32,9 +31,11 @@ from a2a.types import Role
 
 try:
     from a2a.helpers import get_message_text  # a2a-sdk 1.x
+
     ROLE_USER, ROLE_AGENT = Role.ROLE_USER, Role.ROLE_AGENT
 except ImportError:  # a2a-sdk 0.3.x
     from a2a.utils import get_message_text
+
     ROLE_USER, ROLE_AGENT = Role.user, Role.agent
 
 from aegis.metadata import ConversationMessage
