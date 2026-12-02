@@ -6,6 +6,7 @@
 [![Python versions](https://img.shields.io/pypi/pyversions/sap-aegis.svg)](https://pypi.org/project/sap-aegis/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![REUSE status](https://api.reuse.software/badge/github.com/SAP/project-aegis)](https://api.reuse.software/info/github.com/SAP/project-aegis)
+[![Tests](https://github.com/SAP/project-aegis/actions/workflows/test.yml/badge.svg)](https://github.com/SAP/project-aegis/actions/workflows/test.yml)
 
 ![aegis demo](examples/demo.gif)
 
