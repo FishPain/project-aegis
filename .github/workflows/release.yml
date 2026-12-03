@@ -21,7 +21,8 @@ on:
 
 permissions:
   contents: write
-  id-token: write # PyPI Trusted Publishing (OIDC)
+  id-token: write # PyPI Trusted Publishing (OIDC) + provenance signing
+  attestations: write # sign build provenance for the release artifacts
 
 # Never run two releases at once; they would race for the same version number.
 concurrency:
@@ -161,6 +162,13 @@ jobs:
 
       - name: Check package metadata
         run: uvx twine check --strict dist/*
+
+      - name: Attest build provenance
+        # Signed, verifiable provenance for the wheel + sdist, in addition to the
+        # PEP 740 attestations that gh-action-pypi-publish emits to PyPI.
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: 'dist/*'
 
       # Fail before publishing if someone pushed to the branch during this run,
       # otherwise the bump commit could not be pushed after PyPI has the release.
