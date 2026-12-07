@@ -22,10 +22,25 @@ dependencies = [
     "opentelemetry-api>=1.20.0",
     "nh3>=0.2.18",
     "defusedxml>=0.7.0",
-    "jsonschema>=4.0.0",
+    # jsonschema >=4.18 for the referencing-based registry: structured-output schemas
+    # validate against an in-memory registry and an unresolved remote $ref raises instead
+    # of being fetched over the network (see aegis.model_clients._common).
+    "jsonschema>=4.18",
+    # referencing is pulled in by jsonschema, but aegis.model_clients._common imports it
+    # directly (for the non-fetching Registry), so it is declared here rather than relied
+    # on transitively: a direct import deserves a direct dependency, the same reason httpx
+    # is declared below rather than leaned on through a2a-sdk.
+    "referencing>=0.28.4",
+    "httpx>=0.27",
 ]
 
 [project.optional-dependencies]
+# Model-backed clients. The OpenAI-compatible client is built on httpx (already in
+# core), so it needs no extra. The SAP AI Core orchestration client needs the
+# gen_ai_hub SDK, kept optional here and imported lazily at client construction. The
+# floor is the version this client is tested against; it provides the orchestration V2
+# API the client uses, including LLMModelDetails.drop_unsupported_params.
+sap-ai-core = ["sap-ai-sdk-gen>=7.5.0"]
 dev = [
     "pytest>=7.0",
     "pytest-asyncio>=0.21",
