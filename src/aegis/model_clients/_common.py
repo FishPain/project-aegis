@@ -14,15 +14,17 @@ from __future__ import annotations
 
 import json
 import math
-from typing import Any
+from typing import Any, get_args
 
 import jsonschema
 import referencing
 import referencing.exceptions
 
-from aegis.model_clients._contracts import Message
+from aegis.model_clients._contracts import Message, Role
 
-_VALID_ROLES = frozenset({"system", "user", "assistant"})
+# Derived from the Role type so the runtime check and the type share one definition and
+# cannot drift. Adding a role to Role (in _contracts) updates this set automatically.
+_VALID_ROLES = frozenset(get_args(Role))
 
 # The JSON Schema dialects this client supports, by the ``$schema`` URI that declares
 # them (trailing ``#`` stripped for lookup). A schema that declares one of these is

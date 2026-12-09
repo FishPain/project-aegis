@@ -396,6 +396,10 @@ class SAPAICoreOrchestrationLLMClient:
 
     def _build_config(self, messages: list[Message], schema: dict[str, Any] | None) -> Any:
         sdk = self._sdk
+        # One entry per role in `Role` (the single source of truth in _contracts). Each
+        # role maps to a distinct SDK class, so this cannot be derived from `Role`; when a
+        # role is added there, add it here too. A role with no entry raises a KeyError on
+        # the next line, before any network call, rather than failing silently.
         message_class_by_role = {
             "system": sdk.SystemMessage,
             "user": sdk.UserMessage,

@@ -127,6 +127,29 @@ same process), pass a configured `proxy_client`, and a `deployment_id` where you
 specific deployment. An injected `proxy_client` is owned by the caller and is left open by
 `aclose()`.
 
+## Closing the client
+
+A client holds an HTTP connection pool, so you must close it with `await client.aclose()` when
+you are done. There is no `async with` support and no automatic cleanup: Python does not
+reliably release async resources on garbage collection, so if you never call `aclose()` the
+connections leak. The design is that the
+application owns the client's lifecycle, so build it once, inject it into your validators, and
+close it once when the application stops, not per request.
+
+```python
+client = OpenAICompatibleLLMClient(base_url="https://api.example.com/v1", model="your-model", api_key="...")
+try:
+    # ... use the client for the life of the application ...
+    answer = await client.complete(messages)
+finally:
+    await client.aclose()
+```
+
+In a long-running service, build the client in your startup hook and call `await client.aclose()`
+in the shutdown hook instead of wrapping a single call. `aclose()` is idempotent and safe to call
+before the first completion. It closes only what the client created: an `http_client` or
+`proxy_client` you injected is yours to close.
+
 ## How failures are reported
 
 A model call is network I/O, so it can time out, be rate-limited, or return something unusable.

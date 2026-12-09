@@ -10,6 +10,14 @@ from __future__ import annotations
 
 from typing import Any, Literal, Protocol, TypedDict, overload, runtime_checkable
 
+# The single source of truth for the chat roles. The runtime check in
+# ``_common.validate_messages`` derives its allowed set from this with ``get_args`` rather
+# than restating the strings, so the type and the validation can never drift apart. One
+# other place lists the roles out of necessity: the SAP client maps each role to a distinct
+# SDK message class (``_sap_orchestration._build_config``); that map must gain an entry when
+# a role is added here, and a missing one fails fast with a KeyError before any network call.
+Role = Literal["system", "user", "assistant"]
+
 
 class Message(TypedDict):
     """One chat message handed to an :class:`LLMClient`.
@@ -23,7 +31,7 @@ class Message(TypedDict):
         content: The message text.
     """
 
-    role: Literal["system", "user", "assistant"]
+    role: Role
     content: str
 
 
