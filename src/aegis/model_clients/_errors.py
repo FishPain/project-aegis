@@ -19,14 +19,23 @@ class ModelErrorReason(StrEnum):
     instead of a provider-specific exception. A multi-state value is an enum here,
     consistent with ``ContentType`` in the engine. The set is deliberately small and
     stable: adding a member would silently break an exhaustive handler, so it is a
-    considered change, not a casual one.
+    considered change, not a casual one. For that reason a consumer should treat an
+    unrecognized reason as a general failure (keep a default branch) rather than match
+    every member, so a reason added in a later release does not break it.
     """
 
     TIMEOUT = "timeout"
     """The call did not finish within the client's deadline."""
 
     UNAVAILABLE = "unavailable"
-    """A transport error, an auth failure, or a 5xx: the provider was not reachable."""
+    """A transport error or a 5xx: the provider could not be reached or had an outage.
+    Distinct from ACCESS_DENIED, which a retry will not fix."""
+
+    ACCESS_DENIED = "access_denied"
+    """Authentication or permission was refused (for example HTTP 401 or 403): a bad
+    credential or insufficient access. A retry alone will not fix it; a human must
+    correct the credential or grant. Kept separate from UNAVAILABLE so a caller can tell
+    "fix the credential" apart from "the service may recover"."""
 
     RATE_LIMIT = "rate_limit"
     """The provider refused the call with a rate-limit signal (HTTP 429)."""

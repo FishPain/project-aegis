@@ -200,6 +200,18 @@ async def test_server_error_maps_to_unavailable():
     assert info.value.reason is ModelErrorReason.UNAVAILABLE
 
 
+@pytest.mark.parametrize("status", [401, 403])
+async def test_access_denied_status_maps_to_access_denied(status):
+    # A 401/403 is a credential or permission problem a retry will not fix, so it is
+    # reported as ACCESS_DENIED rather than lumped in with a transient outage. The
+    # response body is not echoed into the message.
+    client = _make_client(lambda request: httpx.Response(status, text="forbidden detail"))
+    with pytest.raises(ModelClientError) as info:
+        await client.complete(_MESSAGES)
+    assert info.value.reason is ModelErrorReason.ACCESS_DENIED
+    assert "forbidden detail" not in info.value.message
+
+
 async def test_transport_error_maps_to_unavailable():
     def handler(request):
         raise httpx.ConnectError("refused", request=request)
@@ -208,6 +220,45 @@ async def test_transport_error_maps_to_unavailable():
     with pytest.raises(ModelClientError) as info:
         await client.complete(_MESSAGES)
     assert info.value.reason is ModelErrorReason.UNAVAILABLE
+
+
+def _client_with_raise_for_status_hook(status):
+    """A client whose injected http_client raises for an error status in a response hook.
+
+    This mirrors an application that wires ``raise_for_status`` as an httpx event hook, so
+    an error status reaches the client as an httpx.HTTPStatusError before the body is read,
+    rather than through _read_payload.
+    """
+
+    async def raise_for_status_hook(response):
+        response.raise_for_status()
+
+    http_client = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(status, text="detail")),
+        event_hooks={"response": [raise_for_status_hook]},
+    )
+    return OpenAICompatibleLLMClient(base_url="https://api.test/v1", model="test-model", http_client=http_client)
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        (401, ModelErrorReason.ACCESS_DENIED),
+        (403, ModelErrorReason.ACCESS_DENIED),
+        (429, ModelErrorReason.RATE_LIMIT),
+        (503, ModelErrorReason.UNAVAILABLE),
+        # raise_for_status() also fires for an unfollowed 3xx, which the status mapping does
+        # not special-case; it must fall back to UNAVAILABLE rather than crash on a None.
+        (307, ModelErrorReason.UNAVAILABLE),
+    ],
+)
+async def test_response_hook_status_error_uses_the_same_status_mapping(status, expected):
+    # A status error raised by a response hook must map by status, not collapse into a
+    # generic transport failure: a hook-raised 401/403 is still ACCESS_DENIED.
+    client = _client_with_raise_for_status_hook(status)
+    with pytest.raises(ModelClientError) as info:
+        await client.complete(_MESSAGES)
+    assert info.value.reason is expected
 
 
 async def test_content_filter_maps_to_refused_or_filtered():

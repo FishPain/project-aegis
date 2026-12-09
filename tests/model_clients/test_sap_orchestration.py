@@ -279,6 +279,74 @@ async def test_transport_error_maps_to_unavailable(sap):
     assert info.value.reason is ModelErrorReason.UNAVAILABLE
 
 
+@pytest.mark.parametrize("status", [401, 403])
+async def test_http_status_401_403_maps_to_access_denied(sap, status):
+    # When the SDK surfaces a credential/permission failure as an httpx status error, it
+    # is ACCESS_DENIED (a retry will not fix it), not a transient outage.
+    request = httpx.Request("POST", "https://aicore.test/v2/inference")
+    response = httpx.Response(status, request=request)
+    sap["call_error"] = httpx.HTTPStatusError("denied", request=request, response=response)
+    client = SAPAICoreOrchestrationLLMClient(model="m")
+    with pytest.raises(ModelClientError) as info:
+        await client.complete(_MESSAGES)
+    assert info.value.reason is ModelErrorReason.ACCESS_DENIED
+
+
+async def test_http_status_500_still_maps_to_unavailable(sap):
+    # A non-auth status error must stay UNAVAILABLE, so the access-denied check did not
+    # over-broaden to every status error.
+    request = httpx.Request("POST", "https://aicore.test/v2/inference")
+    response = httpx.Response(500, request=request)
+    sap["call_error"] = httpx.HTTPStatusError("boom", request=request, response=response)
+    client = SAPAICoreOrchestrationLLMClient(model="m")
+    with pytest.raises(ModelClientError) as info:
+        await client.complete(_MESSAGES)
+    assert info.value.reason is ModelErrorReason.UNAVAILABLE
+
+
+def _wrap_with_http_cause(wrapper_factory, status):
+    """Build an SDK-style error whose __cause__ is an httpx 401/403 status error."""
+    request = httpx.Request("POST", "https://aicore.test/v2/inference")
+    response = httpx.Response(status, request=request)
+    http_error = httpx.HTTPStatusError("denied", request=request, response=response)
+    wrapped = wrapper_factory("structured error response")
+    wrapped.__cause__ = http_error
+    return wrapped
+
+
+@pytest.mark.parametrize("status", [401, 403])
+@pytest.mark.parametrize("wrapper", [_FakeOrchestrationError, _FakeOrchestrationErrorList])
+async def test_sdk_wrapped_401_403_maps_to_access_denied(sap, wrapper, status):
+    # SDK 7.5.0 wraps a structured error response in an OrchestrationError(List) with the
+    # httpx status error preserved as the cause; the 401/403 must still be ACCESS_DENIED,
+    # not collapse to UNAVAILABLE because the wrapper hid the status.
+    sap["call_error"] = _wrap_with_http_cause(wrapper, status)
+    client = SAPAICoreOrchestrationLLMClient(model="m")
+    with pytest.raises(ModelClientError) as info:
+        await client.complete(_MESSAGES)
+    assert info.value.reason is ModelErrorReason.ACCESS_DENIED
+
+
+async def test_sdk_wrapped_500_stays_unavailable(sap):
+    # A wrapped non-auth status error stays UNAVAILABLE: the cause walk only promotes 401/403.
+    sap["call_error"] = _wrap_with_http_cause(_FakeOrchestrationError, 500)
+    client = SAPAICoreOrchestrationLLMClient(model="m")
+    with pytest.raises(ModelClientError) as info:
+        await client.complete(_MESSAGES)
+    assert info.value.reason is ModelErrorReason.UNAVAILABLE
+
+
+async def test_access_denied_during_service_initialization(sap):
+    # A credential failure can surface while the service is being built on first use.
+    request = httpx.Request("POST", "https://aicore.test/oauth/token")
+    response = httpx.Response(401, request=request)
+    sap["service_error"] = httpx.HTTPStatusError("bad key", request=request, response=response)
+    client = SAPAICoreOrchestrationLLMClient(model="m")
+    with pytest.raises(ModelClientError) as info:
+        await client.complete(_MESSAGES)
+    assert info.value.reason is ModelErrorReason.ACCESS_DENIED
+
+
 async def test_programming_error_propagates(sap):
     # A TypeError is a programming defect, not an outage; it must surface rather than be
     # relabeled, so a bug is not hidden behind a retryable-looking error.

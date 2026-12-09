@@ -17,6 +17,7 @@ from __future__ import annotations
 import dataclasses
 import inspect
 
+import httpx
 import pytest
 
 pytest.importorskip("gen_ai_hub", reason="requires the optional 'sap-ai-core' extra")
@@ -95,6 +96,20 @@ def test_real_orchestration_errors_classify_as_unavailable():
     for exc_type in (sdk.OrchestrationError, sdk.OrchestrationErrorList):
         instance = exc_type.__new__(exc_type)
         assert sap_module._operational_reason(instance, sdk) is ModelErrorReason.UNAVAILABLE  # noqa: SLF001
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_real_orchestration_error_wrapping_401_403_classifies_as_access_denied(status):
+    # SDK 7.5.0 wraps a structured error response in a real OrchestrationError while keeping
+    # the httpx status error as the cause. Build that shape against the real exception type
+    # (no network) and confirm the classifier reads the status through the cause chain, so a
+    # wrapped 401/403 is ACCESS_DENIED rather than a generic UNAVAILABLE.
+    sdk = sap_module._import_orchestration_sdk()  # noqa: SLF001
+    request = httpx.Request("POST", "https://aicore.test/v2/inference")
+    response = httpx.Response(status, request=request)
+    wrapped = sdk.OrchestrationError.__new__(sdk.OrchestrationError)
+    wrapped.__cause__ = httpx.HTTPStatusError("denied", request=request, response=response)
+    assert sap_module._operational_reason(wrapped, sdk) is ModelErrorReason.ACCESS_DENIED  # noqa: SLF001
 
 
 def test_real_validation_error_classifies_as_invalid_response():

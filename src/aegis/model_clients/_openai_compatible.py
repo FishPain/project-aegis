@@ -26,6 +26,9 @@ from aegis.model_clients._errors import ModelClientError, ModelErrorReason
 
 _CHAT_COMPLETIONS_PATH = "/chat/completions"
 _RATE_LIMITED_STATUS = 429
+# 401 Unauthorized and 403 Forbidden: a bad credential or insufficient permission. These
+# are reported as ACCESS_DENIED rather than UNAVAILABLE, because a retry will not fix them.
+_ACCESS_DENIED_STATUSES = frozenset({401, 403})
 
 
 def _build_completions_url(base_url: str) -> str:
@@ -44,6 +47,34 @@ def _build_completions_url(base_url: str) -> str:
     if parts.query or parts.fragment:
         raise ValueError("base_url must not contain a query string or fragment.")
     return base_url.rstrip("/") + _CHAT_COMPLETIONS_PATH
+
+
+def _model_error_for_status(status_code: int) -> ModelClientError | None:
+    """Map an HTTP error status to a ModelClientError, or None for a success status.
+
+    Shared by the normal response path (``_read_payload``) and the error path in
+    ``complete`` where an injected client's response hook calls ``raise_for_status`` and
+    an ``httpx.HTTPStatusError`` reaches us before the body is read. Both must classify a
+    401/403 as ACCESS_DENIED, a 429 as RATE_LIMIT, and any other 4xx/5xx as an outage, so
+    the mapping lives in one place. The status code is the only provider detail in the
+    message; the response body is never echoed.
+    """
+    if status_code == _RATE_LIMITED_STATUS:
+        return ModelClientError(
+            reason=ModelErrorReason.RATE_LIMIT,
+            message="The model endpoint rate-limited the request.",
+        )
+    if status_code in _ACCESS_DENIED_STATUSES:
+        return ModelClientError(
+            reason=ModelErrorReason.ACCESS_DENIED,
+            message=f"The model endpoint denied access (HTTP {status_code}).",
+        )
+    if status_code >= 400:
+        return ModelClientError(
+            reason=ModelErrorReason.UNAVAILABLE,
+            message=f"The model endpoint returned HTTP {status_code}.",
+        )
+    return None
 
 
 class OpenAICompatibleLLMClient:
@@ -180,6 +211,20 @@ class OpenAICompatibleLLMClient:
                 reason=ModelErrorReason.TIMEOUT,
                 message=f"The model call exceeded {self._request_timeout_seconds}s.",
             ) from exc
+        except httpx.HTTPStatusError as exc:
+            # An injected client's response hook may call raise_for_status(), so an error
+            # status can reach us as an exception before _read_payload runs. Classify it
+            # through the same status mapping (a hook-raised 401/403 is still ACCESS_DENIED,
+            # not a generic transport failure). raise_for_status() fires for any non-success
+            # status, including an unfollowed 3xx that the mapping does not special-case, so
+            # fall back to UNAVAILABLE when the mapping returns None.
+            raise (
+                _model_error_for_status(exc.response.status_code)
+                or ModelClientError(
+                    reason=ModelErrorReason.UNAVAILABLE,
+                    message="The model endpoint could not be reached.",
+                )
+            ) from exc
         except httpx.HTTPError as exc:
             # A connection refused, a DNS failure, a read error, and the like: the
             # provider was not reachable or the transport broke. str(exc) can include the
@@ -216,20 +261,15 @@ class OpenAICompatibleLLMClient:
     def _read_payload(self, response: httpx.Response) -> dict[str, Any]:
         """Return the parsed JSON body, mapping an error status to a ModelClientError.
 
-        A 429 is a rate-limit signal; any other non-success status (an auth failure, a
-        4xx, or a 5xx) is reported as an outage. The provider's response body is kept out
-        of the error message, since it can carry sensitive content.
+        A 429 is a rate-limit signal; a 401 or 403 is an access-denied signal (a bad
+        credential or insufficient permission, which a retry will not fix); any other
+        non-success status (a 4xx or a 5xx) is reported as an outage. The provider's
+        response body is kept out of the error message, since it can carry sensitive
+        content.
         """
-        if response.status_code == _RATE_LIMITED_STATUS:
-            raise ModelClientError(
-                reason=ModelErrorReason.RATE_LIMIT,
-                message="The model endpoint rate-limited the request.",
-            )
-        if response.status_code >= 400:
-            raise ModelClientError(
-                reason=ModelErrorReason.UNAVAILABLE,
-                message=f"The model endpoint returned HTTP {response.status_code}.",
-            )
+        status_error = _model_error_for_status(response.status_code)
+        if status_error is not None:
+            raise status_error
         try:
             payload = response.json()
         except (json.JSONDecodeError, ValueError) as exc:

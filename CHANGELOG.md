@@ -32,7 +32,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     malformed responses, and the SDK's credential/config errors) become `ModelClientError`, while
     an unexpected programming error propagates. Provides `aclose()` to release the SDK HTTP pools.
   - **`ModelClientError`** with a provider-neutral `ModelErrorReason` (`TIMEOUT`, `RATE_LIMIT`,
-    `UNAVAILABLE`, `REFUSED_OR_FILTERED`, `INVALID_RESPONSE`, `UNSUPPORTED_REQUEST`). A client
+    `UNAVAILABLE`, `ACCESS_DENIED`, `REFUSED_OR_FILTERED`, `INVALID_RESPONSE`,
+    `UNSUPPORTED_REQUEST`). `ACCESS_DENIED` marks a credential or permission failure (for
+    example HTTP 401 or 403) that a retry will not fix, kept distinct from a recoverable
+    `UNAVAILABLE` outage. A client
     reports an unavailable, filtered, or malformed outcome as a raised `ModelClientError` rather
     than returning it as text; a malformed call raises `ValueError`. (How a future validator
     turns that into a validation failure, and how the application enforces it, is defined when

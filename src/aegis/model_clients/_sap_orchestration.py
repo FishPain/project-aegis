@@ -30,6 +30,11 @@ _MISSING_SDK_HINT = (
     "    pip install 'sap-aegis[sap-ai-core]'"
 )
 
+# 401 Unauthorized and 403 Forbidden: a bad credential or insufficient permission. When
+# the SDK surfaces one of these as an httpx status error, it is classified as
+# ACCESS_DENIED rather than an outage, because a retry will not fix it.
+_ACCESS_DENIED_STATUSES = frozenset({401, 403})
+
 
 @dataclass(frozen=True)
 class _OrchestrationSdk:
@@ -56,6 +61,27 @@ class _OrchestrationSdk:
     ValidationError: type[Exception]
 
 
+def _has_access_denied_cause(error: BaseException) -> bool:
+    """Return True if ``error`` is, or was caused by, an httpx 401/403 status error.
+
+    SDK 7.5.0 wraps a structured error response in an ``OrchestrationError`` (or
+    ``OrchestrationErrorList``) while preserving the underlying ``httpx.HTTPStatusError``
+    as the cause, so for a wrapped error the status is only visible by walking the
+    ``__cause__`` chain. A direct status error is found on the first step. The chain walk
+    is guarded against cycles and is only ever run for an already-recognized operational
+    exception (see ``_operational_reason``), so a programming error is never reclassified
+    by what happens to be in its cause.
+    """
+    seen: set[int] = set()
+    current: BaseException | None = error
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, httpx.HTTPStatusError) and current.response.status_code in _ACCESS_DENIED_STATUSES:
+            return True
+        current = current.__cause__
+    return False
+
+
 def _operational_reason(error: BaseException, sdk: _OrchestrationSdk) -> ModelErrorReason | None:
     """Classify an exception from an SDK call as an operational failure, or return None.
 
@@ -76,6 +102,13 @@ def _operational_reason(error: BaseException, sdk: _OrchestrationSdk) -> ModelEr
     if isinstance(error, sdk.ValidationError):
         return ModelErrorReason.INVALID_RESPONSE
     if isinstance(error, sdk.OrchestrationError | sdk.OrchestrationErrorList | httpx.HTTPError):
+        # A 401/403 can arrive directly as a status error or wrapped in an SDK error with
+        # the status error kept as the cause; either is a credential or permission problem
+        # a retry will not fix, so it is ACCESS_DENIED. Any other provider or transport
+        # failure is a (possibly recoverable) outage. The cause is inspected only here, for
+        # recognized operational exceptions, so a programming error is never reclassified.
+        if _has_access_denied_cause(error):
+            return ModelErrorReason.ACCESS_DENIED
         return ModelErrorReason.UNAVAILABLE
     if isinstance(error, ValueError | RuntimeError | KeyError):
         # The SDK's credential, config, and token paths raise these plain builtins for
@@ -89,6 +122,8 @@ def _call_failure_message(reason: ModelErrorReason, timeout_seconds: float) -> s
     """Return a short, safe message for an operational failure on the completion call."""
     if reason is ModelErrorReason.TIMEOUT:
         return f"The model call exceeded {timeout_seconds}s."
+    if reason is ModelErrorReason.ACCESS_DENIED:
+        return "SAP AI Core denied access to the request."
     if reason is ModelErrorReason.INVALID_RESPONSE:
         return "The SAP AI Core orchestration response was malformed."
     return "The SAP AI Core orchestration call failed."
@@ -332,11 +367,12 @@ class SAPAICoreOrchestrationLLMClient:
                     reason = _operational_reason(exc, self._sdk)
                     if reason is None:
                         raise
-                    message = (
-                        f"The model call exceeded {self._request_timeout_seconds}s."
-                        if reason is ModelErrorReason.TIMEOUT
-                        else "Could not initialize the SAP AI Core orchestration service."
-                    )
+                    if reason is ModelErrorReason.TIMEOUT:
+                        message = f"The model call exceeded {self._request_timeout_seconds}s."
+                    elif reason is ModelErrorReason.ACCESS_DENIED:
+                        message = "SAP AI Core denied access during service initialization."
+                    else:
+                        message = "Could not initialize the SAP AI Core orchestration service."
                     raise ModelClientError(reason=reason, message=message) from exc
         return self._service
 

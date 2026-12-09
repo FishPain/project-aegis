@@ -137,10 +137,14 @@ provider-neutral `reason`:
 |---|---|
 | `TIMEOUT` | The call exceeded the client's deadline |
 | `RATE_LIMIT` | The provider returned a rate-limit signal (HTTP 429) |
-| `UNAVAILABLE` | A transport error, an auth failure, or a 5xx |
+| `UNAVAILABLE` | A transport error or a 5xx: the provider could not be reached or had an outage |
+| `ACCESS_DENIED` | A credential or permission failure (for example HTTP 401 or 403), which a retry will not fix |
 | `REFUSED_OR_FILTERED` | The provider filtered or declined to answer (not proof of a policy violation) |
 | `INVALID_RESPONSE` | The reply was missing, truncated, or did not satisfy the schema |
 | `UNSUPPORTED_REQUEST` | The client cannot serve the request as asked |
+
+When you branch on `reason`, keep a default (or re-raise) for any reason you do not handle, rather
+than matching every member, so a reason added in a later release does not slip past your handler.
 
 ```python
 from aegis.model_clients import ModelClientError, ModelErrorReason
@@ -150,6 +154,8 @@ try:
 except ModelClientError as error:
     if error.reason is ModelErrorReason.RATE_LIMIT:
         ...  # back off and retry at the application layer
+    elif error.reason is ModelErrorReason.ACCESS_DENIED:
+        ...  # a human must fix the credential; retrying will not help
     raise
 ```
 

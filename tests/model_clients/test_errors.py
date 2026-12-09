@@ -18,6 +18,13 @@ def test_reason_enum_is_accepted_directly():
     assert error.reason is ModelErrorReason.RATE_LIMIT
 
 
+def test_access_denied_reason_round_trips():
+    # ACCESS_DENIED is part of the frozen reason set: a client raises it for a credential
+    # or permission failure, and its string value normalizes back to the member.
+    error = ModelClientError(reason="access_denied", message="denied")
+    assert error.reason is ModelErrorReason.ACCESS_DENIED
+
+
 def test_unknown_reason_is_rejected():
     # An unknown reason fails loudly at construction rather than flowing through as a typo.
     with pytest.raises(ValueError):
