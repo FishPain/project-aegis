@@ -81,6 +81,7 @@ nav:
     - A2A Wrapper: a2a-wrapper.md
     - Guard: guard.md
     - MutationGuard: mutation-guard.md
+    - Model Clients: model-clients.md
   - Cookbook:
     - Overview: cookbook.md
     - AgentExecutor Integration: cookbook/agent-executor.md

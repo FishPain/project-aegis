@@ -7,6 +7,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Model-backed clients (`aegis.model_clients`)**: the seam a future model-backed
+  validator will depend on. A validator declares an `LLMClient` and the application injects a
+  configured client, keeping provider SDKs, API keys, and wire formats out of validator and
+  engine code.
+  - **`LLMClient`** protocol (`name` + `async complete(messages, *, schema=None)`), with
+    `Message`. Model, credentials, and parameters are fixed on the client at construction;
+    `complete` carries only the messages and an optional object-root JSON schema, whose result
+    is parsed and validated locally into a `dict`. The schema is validated under its declared
+    `$schema` dialect (Draft 4 through 2020-12; unsupported dialects are rejected), and parsing
+    rejects non-finite numbers, over-deep nesting, and remote `$ref` resolution.
+  - **`OpenAICompatibleLLMClient`** for any OpenAI-chat-compatible endpoint, built on `httpx`
+    (now a core dependency). Disables ambient proxy routing by default (`trust_env=False`),
+    makes OpenAI strict schemas opt-in (`strict_schema`), supports an injected
+    `httpx.AsyncClient`, and owns and closes the one it creates.
+  - **`SAPAICoreOrchestrationLLMClient`** for SAP AI Core orchestration, via the new optional
+    `sap-ai-core` extra (`sap-ai-sdk-gen>=7.5.0`, the tested floor). The SDK is imported lazily
+    at construction (a missing extra fails fast with an install hint); the orchestration service
+    is built on first use, on a worker thread so its synchronous auth and deployment discovery do
+    not block the event loop, and reused; and `proxy_client` / `deployment_id` can be injected to
+    isolate credential scope. Recognized operational failures (provider errors, transport faults,
+    malformed responses, and the SDK's credential/config errors) become `ModelClientError`, while
+    an unexpected programming error propagates. Provides `aclose()` to release the SDK HTTP pools.
+  - **`ModelClientError`** with a provider-neutral `ModelErrorReason` (`TIMEOUT`, `RATE_LIMIT`,
+    `UNAVAILABLE`, `ACCESS_DENIED`, `REFUSED_OR_FILTERED`, `INVALID_RESPONSE`,
+    `UNSUPPORTED_REQUEST`). `ACCESS_DENIED` marks a credential or permission failure (for
+    example HTTP 401 or 403) that a retry will not fix, kept distinct from a recoverable
+    `UNAVAILABLE` outage. A client
+    reports an unavailable, filtered, or malformed outcome as a raised `ModelClientError` rather
+    than returning it as text; a malformed call raises `ValueError`. (How a future validator
+    turns that into a validation failure, and how the application enforces it, is defined when
+    those validators ship.)
+
+### Changed
+
+- **`httpx` is now a core dependency** (it was previously only transitive via `a2a-sdk`), so the
+  OpenAI-compatible client works with a plain `pip install sap-aegis`.
+- **`jsonschema` floor raised to `>=4.18`** for the `referencing`-based registry, so
+  structured-output validation resolves references in memory and never fetches a remote `$ref`.
+
 ## [1.0.0] - 2026-10-27
 
 First public release. `aegis` is a deterministic guardrail engine for AI systems: a

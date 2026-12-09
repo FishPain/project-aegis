@@ -14,6 +14,7 @@ need unreleased changes, or install **from source** (Method 4) if you are contri
 
 | Extra | Pulls in | Required for |
 |---|---|---|
+| `sap-ai-core` | `sap-ai-sdk-gen` | The `SAPAICoreOrchestrationLLMClient` model client (SAP AI Core orchestration). The OpenAI-compatible client needs no extra, since `httpx` is in core |
 | `telemetry` | `opentelemetry-sdk` | Exporting OpenTelemetry traces (the core only depends on the OTEL API, which is a no-op without an SDK) |
 
 There are four ways to consume `aegis`, depending on your context:

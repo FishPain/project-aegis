@@ -75,3 +75,38 @@ jobs:
       - name: Pytest
         # --no-sync so uv does not re-resolve and undo the 0.3.x pin above.
         run: uv run --no-sync pytest -q
+
+  # Installs the optional sap-ai-core extra so the model-client tests run against the
+  # REAL gen_ai_hub SDK, not the fakes the rest of the suite uses. This is the tripwire
+  # for SDK contract drift: if an SDK update renames a field, changes an exception type,
+  # or drops an argument the client depends on, the importorskip-gated contract tests in
+  # tests/model_clients/test_sap_sdk_contract.py fail here instead of reaching a user.
+  # No network or credentials are involved; the SDK transport is never exercised live.
+  # The base `test` job above keeps the extra uninstalled, which covers the opposite
+  # contract: that importing aegis pulls in no provider SDK and a missing extra fails
+  # fast with an install hint.
+  test-sap-contract:
+    name: pytest (sap-ai-core SDK contract)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+
+      - name: Install uv
+        # SHA-pinned for the same reason as the jobs above.
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2  # v10.3.3
+
+      - name: Install dev + sap-ai-core dependencies
+        # --locked asserts uv.lock matches pyproject.toml. The sap-ai-core extra brings in
+        # the real gen_ai_hub SDK so the model-client contract tests execute.
+        run: uv sync --locked --extra dev --extra sap-ai-core
+
+      - name: Run model-client tests against the real SDK
+        run: uv run pytest tests/model_clients -q
