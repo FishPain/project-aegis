@@ -12,14 +12,14 @@ Two clients ship today, one per supported framework:
 
 - :class:`OpenAICompatibleLLMClient` for any OpenAI-chat-compatible endpoint (built on
   httpx, in core).
-- :class:`SAPOrchestrationLLMClient` for SAP AI Core orchestration (needs the optional
+- :class:`SAPAICoreOrchestrationLLMClient` for SAP AI Core orchestration (needs the optional
   ``sap-ai-core`` extra).
 """
 
 from aegis.model_clients._contracts import LLMClient, Message
 from aegis.model_clients._errors import ModelClientError, ModelErrorReason
 from aegis.model_clients._openai_compatible import OpenAICompatibleLLMClient
-from aegis.model_clients._sap_orchestration import SAPOrchestrationLLMClient
+from aegis.model_clients._sap_orchestration import SAPAICoreOrchestrationLLMClient
 
 __all__ = [
     "LLMClient",
@@ -27,5 +27,5 @@ __all__ = [
     "ModelClientError",
     "ModelErrorReason",
     "OpenAICompatibleLLMClient",
-    "SAPOrchestrationLLMClient",
+    "SAPAICoreOrchestrationLLMClient",
 ]

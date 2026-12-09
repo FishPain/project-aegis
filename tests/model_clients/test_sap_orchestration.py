@@ -1,4 +1,4 @@
-"""Unit tests for ``SAPOrchestrationLLMClient``.
+"""Unit tests for ``SAPAICoreOrchestrationLLMClient``.
 
 These tests never touch a real SDK, network, or credentials. Most replace the SDK
 through the single ``_import_orchestration_sdk`` seam with lightweight fakes; the
@@ -17,7 +17,7 @@ from unittest.mock import MagicMock
 import httpx
 import pytest
 
-from aegis.model_clients import ModelClientError, ModelErrorReason, SAPOrchestrationLLMClient
+from aegis.model_clients import ModelClientError, ModelErrorReason, SAPAICoreOrchestrationLLMClient
 from aegis.model_clients import _sap_orchestration as sap_module
 
 _MESSAGES = [{"role": "user", "content": "hello"}]
@@ -115,7 +115,7 @@ def test_missing_sdk_raises_actionable_import_error(monkeypatch):
     monkeypatch.setitem(sys.modules, "gen_ai_hub.orchestration_v2", None)
     monkeypatch.setattr(sap_module.importlib.util, "find_spec", lambda name: None)
     with pytest.raises(ImportError, match=r"sap-aegis\[sap-ai-core\]"):
-        SAPOrchestrationLLMClient(model="some-model")
+        SAPAICoreOrchestrationLLMClient(model="some-model")
 
 
 @pytest.mark.parametrize("kwargs", [{"model": ""}, {"model": "m", "request_timeout_seconds": 0}])
@@ -123,18 +123,18 @@ def test_invalid_construction_rejected_before_sdk_import(kwargs):
     # Config is validated before the SDK import, so these fail with ValueError even
     # though the SDK may not be installed.
     with pytest.raises(ValueError):
-        SAPOrchestrationLLMClient(**kwargs)
+        SAPAICoreOrchestrationLLMClient(**kwargs)
 
 
 def test_no_service_built_at_construction(sap):
-    SAPOrchestrationLLMClient(model="m")
+    SAPAICoreOrchestrationLLMClient(model="m")
     assert _FakeService.construction_count == 0
 
 
 def test_client_satisfies_llmclient_protocol(sap):
     from aegis.model_clients import LLMClient
 
-    assert isinstance(SAPOrchestrationLLMClient(model="m"), LLMClient)
+    assert isinstance(SAPAICoreOrchestrationLLMClient(model="m"), LLMClient)
 
 
 # ---------------------------------------------------------------------------
@@ -144,18 +144,18 @@ def test_client_satisfies_llmclient_protocol(sap):
 
 async def test_text_completion_returns_content(sap):
     sap["response"] = _make_response("the answer")
-    client = SAPOrchestrationLLMClient(model="m")
+    client = SAPAICoreOrchestrationLLMClient(model="m")
     assert await client.complete(_MESSAGES) == "the answer"
 
 
 async def test_schema_completion_returns_validated_dict(sap):
     sap["response"] = _make_response(json.dumps({"ok": True}))
-    client = SAPOrchestrationLLMClient(model="m")
+    client = SAPAICoreOrchestrationLLMClient(model="m")
     assert await client.complete(_MESSAGES, schema=_OBJECT_SCHEMA) == {"ok": True}
 
 
 async def test_drop_unsupported_params_is_disabled(sap):
-    client = SAPOrchestrationLLMClient(model="m", model_parameters={"temperature": 0.1})
+    client = SAPAICoreOrchestrationLLMClient(model="m", model_parameters={"temperature": 0.1})
     await client.complete(_MESSAGES)
     # Unsupported params must error rather than be silently dropped, so the "configured or
     # rejected" promise holds.
@@ -164,7 +164,7 @@ async def test_drop_unsupported_params_is_disabled(sap):
 
 async def test_model_parameters_are_deep_copied(sap):
     params = {"logit_bias": {"50256": 2}}
-    client = SAPOrchestrationLLMClient(model="m", model_parameters=params)
+    client = SAPAICoreOrchestrationLLMClient(model="m", model_parameters=params)
     params["logit_bias"]["50256"] = 99  # mutate the caller's mapping after construction
     await client.complete(_MESSAGES)
     sent = client._sdk.LLMModelDetails.call_args.kwargs["params"]  # noqa: SLF001
@@ -178,27 +178,27 @@ async def test_model_parameters_are_deep_copied(sap):
 
 async def test_proxy_client_and_deployment_are_passed_to_service(sap):
     proxy = object()
-    client = SAPOrchestrationLLMClient(model="m", proxy_client=proxy, deployment_id="dep-1")
+    client = SAPAICoreOrchestrationLLMClient(model="m", proxy_client=proxy, deployment_id="dep-1")
     await client.complete(_MESSAGES)
     assert _FakeService.last_construction_kwargs["proxy_client"] is proxy
     assert _FakeService.last_construction_kwargs["deployment_id"] == "dep-1"
 
 
 async def test_service_built_once_across_calls(sap):
-    client = SAPOrchestrationLLMClient(model="m")
+    client = SAPAICoreOrchestrationLLMClient(model="m")
     await client.complete(_MESSAGES)
     await client.complete(_MESSAGES)
     assert _FakeService.construction_count == 1
 
 
 async def test_service_built_once_under_concurrent_first_use(sap):
-    client = SAPOrchestrationLLMClient(model="m")
+    client = SAPAICoreOrchestrationLLMClient(model="m")
     await asyncio.gather(client.complete(_MESSAGES), client.complete(_MESSAGES))
     assert _FakeService.construction_count == 1
 
 
 async def test_aclose_closes_the_created_service(sap):
-    client = SAPOrchestrationLLMClient(model="m")
+    client = SAPAICoreOrchestrationLLMClient(model="m")
     await client.complete(_MESSAGES)
     service = client._service  # noqa: SLF001
     await client.aclose()
@@ -206,7 +206,7 @@ async def test_aclose_closes_the_created_service(sap):
 
 
 async def test_aclose_before_first_use_is_a_noop(sap):
-    client = SAPOrchestrationLLMClient(model="m")
+    client = SAPAICoreOrchestrationLLMClient(model="m")
     await client.aclose()  # no service built yet; must not raise
     assert client._service is None  # noqa: SLF001
 
@@ -218,7 +218,7 @@ async def test_aclose_before_first_use_is_a_noop(sap):
 
 async def test_call_timeout_maps_to_timeout(sap):
     sap["call_error"] = TimeoutError("slow")
-    client = SAPOrchestrationLLMClient(model="m")
+    client = SAPAICoreOrchestrationLLMClient(model="m")
     with pytest.raises(ModelClientError) as info:
         await client.complete(_MESSAGES)
     assert info.value.reason is ModelErrorReason.TIMEOUT
@@ -226,7 +226,7 @@ async def test_call_timeout_maps_to_timeout(sap):
 
 async def test_http_timeout_maps_to_timeout(sap):
     sap["call_error"] = httpx.ReadTimeout("slow")
-    client = SAPOrchestrationLLMClient(model="m")
+    client = SAPAICoreOrchestrationLLMClient(model="m")
     with pytest.raises(ModelClientError) as info:
         await client.complete(_MESSAGES)
     assert info.value.reason is ModelErrorReason.TIMEOUT
@@ -234,7 +234,7 @@ async def test_http_timeout_maps_to_timeout(sap):
 
 async def test_orchestration_error_maps_to_unavailable(sap):
     sap["call_error"] = _FakeOrchestrationError("boom")
-    client = SAPOrchestrationLLMClient(model="m")
+    client = SAPAICoreOrchestrationLLMClient(model="m")
     with pytest.raises(ModelClientError) as info:
         await client.complete(_MESSAGES)
     assert info.value.reason is ModelErrorReason.UNAVAILABLE
@@ -242,7 +242,7 @@ async def test_orchestration_error_maps_to_unavailable(sap):
 
 async def test_grouped_orchestration_error_maps_to_unavailable(sap):
     sap["call_error"] = _FakeOrchestrationErrorList("several problems")
-    client = SAPOrchestrationLLMClient(model="m")
+    client = SAPAICoreOrchestrationLLMClient(model="m")
     with pytest.raises(ModelClientError) as info:
         await client.complete(_MESSAGES)
     assert info.value.reason is ModelErrorReason.UNAVAILABLE
@@ -252,7 +252,7 @@ async def test_malformed_response_maps_to_invalid_response(sap):
     # The SDK raises pydantic's ValidationError (a ValueError subclass) for a malformed
     # response; it must be classified as INVALID_RESPONSE, not UNAVAILABLE.
     sap["call_error"] = _FakeValidationError("bad response shape")
-    client = SAPOrchestrationLLMClient(model="m")
+    client = SAPAICoreOrchestrationLLMClient(model="m")
     with pytest.raises(ModelClientError) as info:
         await client.complete(_MESSAGES)
     assert info.value.reason is ModelErrorReason.INVALID_RESPONSE
@@ -265,7 +265,7 @@ async def test_sdk_builtin_failures_map_to_unavailable(sap, sdk_error):
     # The SDK surfaces credential / config / token failures as plain builtins; these are
     # operational outages, not a usable answer.
     sap["call_error"] = sdk_error
-    client = SAPOrchestrationLLMClient(model="m")
+    client = SAPAICoreOrchestrationLLMClient(model="m")
     with pytest.raises(ModelClientError) as info:
         await client.complete(_MESSAGES)
     assert info.value.reason is ModelErrorReason.UNAVAILABLE
@@ -273,7 +273,7 @@ async def test_sdk_builtin_failures_map_to_unavailable(sap, sdk_error):
 
 async def test_transport_error_maps_to_unavailable(sap):
     sap["call_error"] = httpx.ConnectError("refused")
-    client = SAPOrchestrationLLMClient(model="m")
+    client = SAPAICoreOrchestrationLLMClient(model="m")
     with pytest.raises(ModelClientError) as info:
         await client.complete(_MESSAGES)
     assert info.value.reason is ModelErrorReason.UNAVAILABLE
@@ -283,14 +283,14 @@ async def test_programming_error_propagates(sap):
     # A TypeError is a programming defect, not an outage; it must surface rather than be
     # relabeled, so a bug is not hidden behind a retryable-looking error.
     sap["call_error"] = TypeError("adapter bug")
-    client = SAPOrchestrationLLMClient(model="m")
+    client = SAPAICoreOrchestrationLLMClient(model="m")
     with pytest.raises(TypeError):
         await client.complete(_MESSAGES)
 
 
 async def test_service_init_failure_maps_to_unavailable(sap):
     sap["service_error"] = ValueError("missing AICORE credentials")
-    client = SAPOrchestrationLLMClient(model="m")
+    client = SAPAICoreOrchestrationLLMClient(model="m")
     with pytest.raises(ModelClientError) as info:
         await client.complete(_MESSAGES)
     assert info.value.reason is ModelErrorReason.UNAVAILABLE
@@ -298,14 +298,14 @@ async def test_service_init_failure_maps_to_unavailable(sap):
 
 async def test_service_init_programming_error_propagates(sap):
     sap["service_error"] = TypeError("adapter bug")
-    client = SAPOrchestrationLLMClient(model="m")
+    client = SAPAICoreOrchestrationLLMClient(model="m")
     with pytest.raises(TypeError):
         await client.complete(_MESSAGES)
 
 
 async def test_content_filter_maps_to_refused_or_filtered(sap):
     sap["response"] = _make_response("", finish_reason="content_filter")
-    client = SAPOrchestrationLLMClient(model="m")
+    client = SAPAICoreOrchestrationLLMClient(model="m")
     with pytest.raises(ModelClientError) as info:
         await client.complete(_MESSAGES)
     assert info.value.reason is ModelErrorReason.REFUSED_OR_FILTERED
@@ -313,7 +313,7 @@ async def test_content_filter_maps_to_refused_or_filtered(sap):
 
 async def test_explicit_refusal_maps_to_refused_or_filtered(sap):
     sap["response"] = _make_response("some text", refusal="I can't help with that.")
-    client = SAPOrchestrationLLMClient(model="m")
+    client = SAPAICoreOrchestrationLLMClient(model="m")
     with pytest.raises(ModelClientError) as info:
         await client.complete(_MESSAGES)
     assert info.value.reason is ModelErrorReason.REFUSED_OR_FILTERED
@@ -321,7 +321,7 @@ async def test_explicit_refusal_maps_to_refused_or_filtered(sap):
 
 async def test_tool_call_maps_to_unsupported_request(sap):
     sap["response"] = _make_response("", finish_reason="tool_calls", tool_calls=[{"id": "1"}])
-    client = SAPOrchestrationLLMClient(model="m")
+    client = SAPAICoreOrchestrationLLMClient(model="m")
     with pytest.raises(ModelClientError) as info:
         await client.complete(_MESSAGES)
     assert info.value.reason is ModelErrorReason.UNSUPPORTED_REQUEST
@@ -329,7 +329,7 @@ async def test_tool_call_maps_to_unsupported_request(sap):
 
 async def test_truncated_response_maps_to_invalid_response(sap):
     sap["response"] = _make_response("partial", finish_reason="length")
-    client = SAPOrchestrationLLMClient(model="m")
+    client = SAPAICoreOrchestrationLLMClient(model="m")
     with pytest.raises(ModelClientError) as info:
         await client.complete(_MESSAGES)
     assert info.value.reason is ModelErrorReason.INVALID_RESPONSE
@@ -338,7 +338,7 @@ async def test_truncated_response_maps_to_invalid_response(sap):
 @pytest.mark.parametrize("empty_content", [None, "", "   "])
 async def test_missing_or_empty_content_maps_to_invalid_response(sap, empty_content):
     sap["response"] = _make_response(empty_content)
-    client = SAPOrchestrationLLMClient(model="m")
+    client = SAPAICoreOrchestrationLLMClient(model="m")
     with pytest.raises(ModelClientError) as info:
         await client.complete(_MESSAGES)
     assert info.value.reason is ModelErrorReason.INVALID_RESPONSE
@@ -346,7 +346,7 @@ async def test_missing_or_empty_content_maps_to_invalid_response(sap, empty_cont
 
 async def test_schema_mismatch_maps_to_invalid_response(sap):
     sap["response"] = _make_response(json.dumps({"ok": "yes"}))  # ok must be a boolean
-    client = SAPOrchestrationLLMClient(model="m")
+    client = SAPAICoreOrchestrationLLMClient(model="m")
     with pytest.raises(ModelClientError) as info:
         await client.complete(_MESSAGES, schema=_OBJECT_SCHEMA)
     assert info.value.reason is ModelErrorReason.INVALID_RESPONSE
@@ -354,6 +354,6 @@ async def test_schema_mismatch_maps_to_invalid_response(sap):
 
 async def test_cancellation_is_not_swallowed(sap):
     sap["call_error"] = asyncio.CancelledError()
-    client = SAPOrchestrationLLMClient(model="m")
+    client = SAPAICoreOrchestrationLLMClient(model="m")
     with pytest.raises(asyncio.CancelledError):
         await client.complete(_MESSAGES)

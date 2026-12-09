@@ -26,7 +26,7 @@ from aegis.model_clients._contracts import Message
 from aegis.model_clients._errors import ModelClientError, ModelErrorReason
 
 _MISSING_SDK_HINT = (
-    "SAPOrchestrationLLMClient needs the 'sap-ai-core' extra. Install it with:\n"
+    "SAPAICoreOrchestrationLLMClient needs the 'sap-ai-core' extra. Install it with:\n"
     "    pip install 'sap-aegis[sap-ai-core]'"
 )
 
@@ -163,7 +163,7 @@ def _import_orchestration_sdk() -> _OrchestrationSdk:
     )
 
 
-class SAPOrchestrationLLMClient:
+class SAPAICoreOrchestrationLLMClient:
     """An :class:`~aegis.model_clients.LLMClient` backed by SAP AI Core orchestration.
 
     Uses the ``gen_ai_hub`` orchestration SDK from the optional ``sap-ai-core`` extra.

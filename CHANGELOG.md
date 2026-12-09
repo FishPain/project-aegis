@@ -23,7 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     (now a core dependency). Disables ambient proxy routing by default (`trust_env=False`),
     makes OpenAI strict schemas opt-in (`strict_schema`), supports an injected
     `httpx.AsyncClient`, and owns and closes the one it creates.
-  - **`SAPOrchestrationLLMClient`** for SAP AI Core orchestration, via the new optional
+  - **`SAPAICoreOrchestrationLLMClient`** for SAP AI Core orchestration, via the new optional
     `sap-ai-core` extra (`sap-ai-sdk-gen>=7.5.0`, the tested floor). The SDK is imported lazily
     at construction (a missing extra fails fast with an install hint); the orchestration service
     is built on first use, on a worker thread so its synchronous auth and deployment discovery do

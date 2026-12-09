@@ -23,7 +23,7 @@ pytest.importorskip("gen_ai_hub", reason="requires the optional 'sap-ai-core' ex
 
 import pydantic  # noqa: E402  (only importable once the SDK extra is present)
 
-from aegis.model_clients import SAPOrchestrationLLMClient  # noqa: E402
+from aegis.model_clients import SAPAICoreOrchestrationLLMClient  # noqa: E402
 from aegis.model_clients import _sap_orchestration as sap_module  # noqa: E402
 from aegis.model_clients._errors import ModelErrorReason  # noqa: E402
 
@@ -54,7 +54,7 @@ def test_build_config_uses_real_models_and_sets_drop_unsupported_params_false():
     # changed signature fails here. The serialized request must also carry
     # drop_unsupported_params=False, the setting that keeps an unsupported parameter from
     # being silently dropped.
-    client = SAPOrchestrationLLMClient(model="gpt-5-nano", model_parameters={"temperature": 0.1})
+    client = SAPAICoreOrchestrationLLMClient(model="gpt-5-nano", model_parameters={"temperature": 0.1})
     config = client._build_config(_MESSAGES, schema=None)  # noqa: SLF001
     model_config = config.model_dump()["modules"]["prompt_templating"]["model"]
     assert model_config["drop_unsupported_params"] is False
@@ -63,7 +63,7 @@ def test_build_config_uses_real_models_and_sets_drop_unsupported_params_false():
 def test_build_config_with_schema_uses_real_response_format():
     # The structured-output path builds real ResponseFormatJsonSchema / JSONResponseSchema
     # objects; a signature change there fails here rather than at request time.
-    client = SAPOrchestrationLLMClient(model="gpt-5-nano")
+    client = SAPAICoreOrchestrationLLMClient(model="gpt-5-nano")
     schema = {"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"]}
     config = client._build_config(_MESSAGES, schema=schema)  # noqa: SLF001
     assert config.model_dump()  # serializes without error
@@ -74,7 +74,7 @@ def test_service_and_arun_call_signatures_are_still_compatible():
     # hardcode the kwargs this client passes, so a signature drift there would stay green.
     # These two call sites are only ever reached at runtime against the real SDK, so pin
     # them here with no network or credentials: bind_partial raises TypeError if a kwarg
-    # the client passes has been renamed or removed. See SAPOrchestrationLLMClient._get_service
+    # the client passes has been renamed or removed. See SAPAICoreOrchestrationLLMClient._get_service
     # (service construction) and .complete (the awaited arun call).
     service_class = sap_module._import_orchestration_sdk().OrchestrationService  # noqa: SLF001
 

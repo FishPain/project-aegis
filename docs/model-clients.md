@@ -66,7 +66,7 @@ reply is validated locally either way. Turn it on only for a schema written to t
 | Client | Reaches | Dependency |
 |---|---|---|
 | `OpenAICompatibleLLMClient` | Any endpoint speaking the OpenAI `POST /chat/completions` shape | `httpx` (in core) |
-| `SAPOrchestrationLLMClient` | SAP AI Core orchestration | the `sap-ai-core` extra |
+| `SAPAICoreOrchestrationLLMClient` | SAP AI Core orchestration | the `sap-ai-core` extra |
 
 ### `OpenAICompatibleLLMClient`
 
@@ -96,12 +96,12 @@ does not silently reroute a request. This matters most for a local-only endpoint
 messages must not leave the host. To honor proxy environment variables, pass `trust_env=True`, or
 inject your own `http_client` configured as you need.
 
-### `SAPOrchestrationLLMClient`
+### `SAPAICoreOrchestrationLLMClient`
 
 ```python
-from aegis.model_clients import SAPOrchestrationLLMClient
+from aegis.model_clients import SAPAICoreOrchestrationLLMClient
 
-client = SAPOrchestrationLLMClient(model="your-ai-core-model")
+client = SAPAICoreOrchestrationLLMClient(model="your-ai-core-model")
 try:
     answer = await client.complete(messages)
 finally:
@@ -121,7 +121,7 @@ The orchestration service itself (its token fetch and deployment lookup) is crea
 `complete` call and then reused for the life of the client.
 
 By default the SDK resolves credentials from the environment and reuses one cached proxy client
-across every `SAPOrchestrationLLMClient` built without an explicit `proxy_client`, so those clients
+across every `SAPAICoreOrchestrationLLMClient` built without an explicit `proxy_client`, so those clients
 share a single credential scope. To give a client its own scope (for example a second tenant in the
 same process), pass a configured `proxy_client`, and a `deployment_id` where you need to target a
 specific deployment. An injected `proxy_client` is owned by the caller and is left open by
