@@ -22,6 +22,14 @@ logger = logging.getLogger(__name__)
 Skill = Any
 
 
+_FENCE_TAG = re.compile(rf"<(\s*/?\s*(?:{'|'.join(d.FENCE_TAGS)})\b)", re.IGNORECASE)
+
+
+def _escape_fences(text: str) -> str:
+    """Stop untrusted text from closing a prompt fence early, e.g. with ``</conversation>``."""
+    return _FENCE_TAG.sub(r"&lt;\1", text)
+
+
 def _skill_id(skill: Skill) -> str:
     return getattr(skill, "id", d.UNKNOWN_SKILL_ID)
 
@@ -75,7 +83,7 @@ def _render_skills(skills: Sequence[Skill]) -> str:
 def _render_conversation(history: Sequence[ConversationMessage]) -> str:
     if not history:
         return ""
-    lines = [f"{message['role'].upper()}: {message['content']}" for message in history]
+    lines = [_escape_fences(f"{message['role'].upper()}: {message['content']}") for message in history]
     return d.CONVERSATION_SECTION.format(history="\n".join(lines))
 
 
@@ -100,6 +108,7 @@ class ScopeCheck(BaseValidator):
         keyword_match_threshold: float = d.DEFAULT_KEYWORD_MATCH_THRESHOLD,
         keyword_ambiguity_threshold: float = d.DEFAULT_KEYWORD_AMBIGUITY_THRESHOLD,
         additional_context: str | None = None,
+        fail_closed: bool = False,
     ) -> None:
         """Create a ScopeCheck.
 
@@ -113,6 +122,9 @@ class ScopeCheck(BaseValidator):
             keyword_ambiguity_threshold: Top two keyword scores closer than this are ambiguous.
             additional_context: Trusted operator guidance added to the LLM prompt. Whitespace-only
                 counts as unset; ignored without an ``llm_client``.
+            fail_closed: If the model call fails, fail with ``MODEL_UNAVAILABLE`` instead of falling
+                back to keyword matching. Use it when a keyword pass is not good enough to let a
+                request through to the agent's tools.
         """
         self.agent_card = agent_card
         self.llm_client = llm_client
@@ -120,6 +132,7 @@ class ScopeCheck(BaseValidator):
         self.keyword_match_threshold = keyword_match_threshold
         self.keyword_ambiguity_threshold = keyword_ambiguity_threshold
         self.additional_context = (additional_context or "").strip() or None
+        self.fail_closed = fail_closed
         self.skills: list[Skill] = list(getattr(agent_card, "skills", []))
 
     async def validate(self, view: ContentView, metadata: GuardMetadata | None = None) -> ValidationResult:
@@ -145,7 +158,7 @@ class ScopeCheck(BaseValidator):
             skills=_render_skills(self.skills),
             conversation=_render_conversation(history),
             guidance=guidance,
-            request=content,
+            request=_escape_fences(content),
             guidance_rule=d.GUIDANCE_RULE if self.additional_context else "",
         )
         return [{"role": "system", "content": d.SYSTEM_PROMPT}, {"role": "user", "content": prompt}]
@@ -156,6 +169,11 @@ class ScopeCheck(BaseValidator):
         try:
             result = await client.complete(self._build_messages(content, history), schema=d.RESPONSE_SCHEMA)
         except ModelClientError as error:
+            if self.fail_closed:
+                logger.warning("ScopeCheck: model call failed (%s); failing closed", error.reason)
+                return self._fail(
+                    "The scope check could not be completed.", d.ERROR_MODEL_UNAVAILABLE, reason=error.reason.value
+                )
             logger.warning("ScopeCheck: model call failed (%s); using keyword matching", error.reason)
             return self._keyword_validate(content)
         return self._interpret_llm_result(result)
@@ -180,7 +198,7 @@ class ScopeCheck(BaseValidator):
 
         if not result["matches"] or matched_skill_id == d.MATCH_NONE or confidence < self.llm_confidence_threshold:
             return self._fail(
-                f"Request is outside agent's declared capabilities. {reasoning}",
+                d.OUT_OF_SCOPE_MESSAGE,
                 d.ERROR_OUT_OF_SCOPE,
                 reasoning=reasoning,
                 available_skills=[_skill_name(skill) for skill in self.skills],
@@ -220,8 +238,7 @@ class ScopeCheck(BaseValidator):
 
         if not ranked or ranked[0][1] < self.keyword_match_threshold:
             return self._fail(
-                "Request is outside agent's declared capabilities. "
-                f"Available skills: {', '.join(_skill_name(skill) for skill in self.skills)}",
+                f"{d.OUT_OF_SCOPE_MESSAGE} Available skills: {', '.join(_skill_name(skill) for skill in self.skills)}",
                 d.ERROR_OUT_OF_SCOPE,
                 available_skills=[_skill_name(skill) for skill in self.skills],
                 best_score=ranked[0][1] if ranked else 0.0,

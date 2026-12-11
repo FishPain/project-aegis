@@ -17,7 +17,9 @@ It has two modes:
   skill's tags, description and examples. It also runs as the fallback when a model call fails
   with a `ModelClientError`, so an outage degrades to keyword matching instead of failing the
   request. Check the `details` of a pass: `confidence` is present for an LLM verdict and
-  `match_score` for a keyword one.
+  `match_score` for a keyword one. The keyword matcher is weaker, and a model refusal or an
+  unusable reply can be provoked by the input itself, so set `fail_closed=True` when a keyword pass
+  is not good enough to let a request reach the agent's tools.
 
 The model, credentials and **temperature** live on the client, not on `ScopeCheck`. Build the client
 with a low temperature, such as `0.1`, for consistent verdicts. See
@@ -26,8 +28,11 @@ with a low temperature, such as `0.1`, for consistent verdicts. See
 The request is `view.render()`, so the check applies across all parts of the message. An empty view
 passes. An agent card with no skills always fails with `NO_SKILLS_DEFINED`.
 
-Conversation history is read from `GuardMetadata.conversation_history` (oldest first). It is sent
-to the model inside a fenced block that is marked as context, not instructions.
+Conversation history is read from `GuardMetadata.conversation_history` (oldest first). The history
+and the request are each sent to the model inside a fenced block marked as data, not instructions,
+and any fence tag inside that text (such as `</conversation>`) is escaped so it cannot close the
+fence early. This lowers the risk of prompt injection but cannot remove it: the model still reads
+untrusted text, so treat an LLM pass as a strong signal, not a guarantee.
 
 ## Constructor Parameters
 
@@ -39,6 +44,7 @@ to the model inside a fenced block that is marked as context, not instructions.
 | `keyword_match_threshold` | `float` | `0.25` | Minimum keyword score for a match (keyword mode and fallback). |
 | `keyword_ambiguity_threshold` | `float` | `0.15` | Score gap below which the top two keyword matches are ambiguous. |
 | `additional_context` | `str \| None` | `None` | Trusted operator guidance appended to the model prompt. Whitespace-only is treated as unset. Ignored in keyword mode. |
+| `fail_closed` | `bool` | `False` | When the model call fails, fail with `MODEL_UNAVAILABLE` instead of falling back to keyword matching. No effect without an `llm_client`. |
 
 ## Usage
 
@@ -69,6 +75,7 @@ finally:
 | `AMBIGUOUS_REQUEST` | Several skills match equally well; the message asks the user to clarify. |
 | `NO_SKILLS_DEFINED` | The agent card declares no skills. |
 | `INVALID_SKILL_ID` | The model returned a skill id that is not on the card. |
+| `MODEL_UNAVAILABLE` | The model call failed and `fail_closed=True`. `details["reason"]` holds the `ModelErrorReason` value. |
 
 ## Result Details
 
@@ -81,6 +88,10 @@ finally:
 | `AMBIGUOUS_REQUEST` | `ambiguous_skills`, plus `reasoning` and `confidence` (LLM) or `scores` and `ambiguity_threshold` (keyword) |
 
 `mcp_tools` lists the matched skill's tools so a caller can constrain what the agent may use.
+
+`error_message` is fixed text built from the agent card, safe to show a caller. `details` can carry
+the model's free-text `reasoning` (and its confidence), so log it or show it to operators, but do not
+forward it to the end user who sent the request.
 
 ## Tuning
 
