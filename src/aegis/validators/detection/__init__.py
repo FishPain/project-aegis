@@ -30,6 +30,7 @@ from aegis.validators.detection.content_filter import ContentFilter
 from aegis.validators.detection.formula_injection_detector import FormulaInjectionDetector
 from aegis.validators.detection.length_validator import LengthValidator
 from aegis.validators.detection.prompt_leakage_check import PromptLeakageCheck
+from aegis.validators.detection.scope_check import ScopeCheck
 from aegis.validators.detection.size_validator import SizeValidator
 from aegis.validators.detection.sql_injection_detector import SqlInjectionDetector
 from aegis.validators.detection.xss_detector import XssDetector
@@ -38,6 +39,7 @@ from aegis.validators.detection.xxe_detector import XxeDetector
 __all__ = [
     "LengthValidator",
     "PromptLeakageCheck",
+    "ScopeCheck",
     "SizeValidator",
     "ContentFilter",
     "SqlInjectionDetector",

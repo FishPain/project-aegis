@@ -1,0 +1,95 @@
+# ScopeCheck
+
+Reject requests that fall outside the capabilities an A2A agent declares on its Agent Card.
+
+## Description
+
+`ScopeCheck` is a **detect-only** validator that runs under [`Guard`](../../guard.md). It grounds
+an agent in the skills listed on its A2A `AgentCard` to prevent task drift and tool misuse: a
+request that matches no declared skill, or matches several equally well, is rejected.
+
+It has two modes:
+
+- **LLM mode** (an `llm_client` is given): the model judges intent semantically, using the
+  declared skills, any prior conversation, and optional operator guidance. This is what makes
+  short replies such as "yes" or "do it" resolvable.
+- **Keyword mode** (no `llm_client`): a deterministic matcher scores the request against each
+  skill's tags, description and examples. It also runs as the fallback when a model call fails
+  with a `ModelClientError`, so an outage degrades to keyword matching instead of failing the
+  request. Check the `details` of a pass: `confidence` is present for an LLM verdict and
+  `match_score` for a keyword one.
+
+The model, credentials and **temperature** live on the client, not on `ScopeCheck`. Build the client
+with a low temperature, such as `0.1`, for consistent verdicts. See
+[Model-backed clients](../../model-clients.md); the application owns the client's lifecycle.
+
+The request is `view.render()`, so the check applies across all parts of the message. An empty view
+passes. An agent card with no skills always fails with `NO_SKILLS_DEFINED`.
+
+Conversation history is read from `GuardMetadata.conversation_history` (oldest first). It is sent
+to the model inside a fenced block that is marked as context, not instructions.
+
+## Constructor Parameters
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `agent_card` | `AgentCard` | required | The A2A Agent Card; its `skills` (`id`, `name`, `description`, `tags`, `examples`, and optional `mcp_tools`) define the scope. |
+| `llm_client` | `LLMClient \| None` | `None` | Model client for semantic evaluation. `None` selects keyword mode only. |
+| `llm_confidence_threshold` | `float` | `0.4` | Minimum model confidence for a match to count (LLM mode). |
+| `keyword_match_threshold` | `float` | `0.25` | Minimum keyword score for a match (keyword mode and fallback). |
+| `keyword_ambiguity_threshold` | `float` | `0.15` | Score gap below which the top two keyword matches are ambiguous. |
+| `additional_context` | `str \| None` | `None` | Trusted operator guidance appended to the model prompt. Whitespace-only is treated as unset. Ignored in keyword mode. |
+
+## Usage
+
+```python
+from aegis import Guard
+from aegis.metadata import GuardMetadata
+from aegis.model_clients import OpenAICompatibleLLMClient
+from aegis.validators.detection import ScopeCheck
+
+client = OpenAICompatibleLLMClient(base_url="https://api.example.com/v1", model="your-model", temperature=0.1)
+try:
+    guard = Guard("input").use(ScopeCheck(agent_card=agent_card, llm_client=client))
+    result = await guard.validate(
+        "yes, go ahead",
+        metadata=GuardMetadata(conversation_history=[{"role": "assistant", "content": "Shall I analyze Q3 sales?"}]),
+    )
+    if result.has_failures:
+        print(result.failures[0].error_code)  # OUT_OF_SCOPE
+finally:
+    await client.aclose()
+```
+
+## Error Codes
+
+| Error Code | Condition |
+|---|---|
+| `OUT_OF_SCOPE` | No skill matches, or the best match is below the confidence / keyword threshold. |
+| `AMBIGUOUS_REQUEST` | Several skills match equally well; the message asks the user to clarify. |
+| `NO_SKILLS_DEFINED` | The agent card declares no skills. |
+| `INVALID_SKILL_ID` | The model returned a skill id that is not on the card. |
+
+## Result Details
+
+| Result | `details` |
+|---|---|
+| Pass (LLM) | `matched_skill_id`, `matched_skill_name`, `confidence`, `reasoning`, `mcp_tools` |
+| Pass (keyword) | `matched_skill_id`, `matched_skill_name`, `match_score`, `mcp_tools` |
+| `OUT_OF_SCOPE` (LLM) | `reasoning`, `available_skills`, `confidence`, `threshold` |
+| `OUT_OF_SCOPE` (keyword) | `available_skills`, `best_score`, `threshold` |
+| `AMBIGUOUS_REQUEST` | `ambiguous_skills`, plus `reasoning` and `confidence` (LLM) or `scores` and `ambiguity_threshold` (keyword) |
+
+`mcp_tools` lists the matched skill's tools so a caller can constrain what the agent may use.
+
+## Tuning
+
+The system prompt, the user prompt template, the structured-output schema, the keyword scoring
+weights, the stop-word list and the error codes live in one module,
+`src/aegis/validators/detection/scope_check/_defaults.py`, apart from the validator logic. The
+prompt and the schema are one contract (the prompt says what to return, the schema is what the
+client validates it against), so change them together.
+
+## API Reference
+
+::: aegis.validators.detection.ScopeCheck

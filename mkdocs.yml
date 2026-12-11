@@ -97,6 +97,7 @@ nav:
     - Detection:
       - Length Validator: validators/detection/length-validator.md
       - Prompt Leakage Check: validators/detection/prompt-leakage-check.md
+      - Scope Check: validators/detection/scope-check.md
       - Size Validator: validators/detection/size-validator.md
       - Content Filter: validators/detection/content-filter.md
       - Formula Injection Detector: validators/detection/formula-injection-detector.md
