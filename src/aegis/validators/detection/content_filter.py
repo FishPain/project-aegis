@@ -18,10 +18,10 @@ is not a general security boundary.
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from typing import Final
 
+from aegis._matching import LiteralMatcher
 from aegis._normalize import NormalizationConfig
 from aegis._normalize import normalize as apply_normalization
 from aegis.metadata import GuardMetadata
@@ -43,16 +43,14 @@ class _Blocked:
             handle reported in ``details`` so a caller can identify which term matched without the
             validator having to echo the term itself (it could be a confidential code-name).
         raw: The original configured term, kept only for the opt-in ``report_matched_topic`` echo.
-        normalized: The normalized form actually matched against the (equally normalized) text.
-            Equal to ``raw`` when normalization is disabled.
-        pattern: The compiled word-boundary regex used in word-boundary mode, or ``None`` in
-            substring mode (where a plain ``in`` / ``str.find`` is used instead).
+        matcher: The shared literal matcher for the term's normalized form, which is the raw
+            term itself when normalization is disabled. It is prepared once in word-boundary or substring mode (see
+            :class:`aegis._matching.LiteralMatcher`).
     """
 
     reference_index: int
     raw: str
-    normalized: str
-    pattern: re.Pattern[str] | None
+    matcher: LiteralMatcher
 
 
 @dataclass(frozen=True)
@@ -221,7 +219,7 @@ class ContentFilter(BaseValidator):
         # for the validator's lifetime. A term can survive the empty/whitespace check above yet
         # normalize to nothing (e.g. it was made entirely of zero-width format characters), which
         # would again be a match-everything needle — reject that too, at the one place terms are
-        # built. Compile the word-boundary pattern per term now so validate() only runs the search.
+        # built. Prepare the matcher per term now so validate() only runs the search.
         self._blocked: list[_Blocked] = []
         for index, topic in enumerate(topics):
             normalized = self._normalize_text(topic)
@@ -231,8 +229,7 @@ class ContentFilter(BaseValidator):
                 _Blocked(
                     reference_index=index,
                     raw=topic,
-                    normalized=normalized,
-                    pattern=self._compile_boundary_pattern(normalized) if word_boundary else None,
+                    matcher=LiteralMatcher(normalized, boundary="word" if word_boundary else "substring"),
                 )
             )
 
@@ -308,19 +305,6 @@ class ContentFilter(BaseValidator):
             return text
         return apply_normalization(text, self._norm_config)
 
-    @staticmethod
-    def _compile_boundary_pattern(normalized_term: str) -> re.Pattern[str]:
-        """Compile the word-boundary matcher for one already-normalized term.
-
-        The term is ``re.escape``d so metacharacters match literally (``C++`` matches the text
-        ``C++``, never as a pattern). Boundaries use the lookarounds ``(?<!\\w)`` / ``(?!\\w)``
-        rather than ``\\b``: ``\\b`` is defined relative to the pattern's own edge characters, so it
-        misbehaves for a term whose edge is not a word character (the final ``+`` of ``C++``). The
-        lookarounds assert "not flanked by a word character" for every term, which is the boundary
-        semantics we want.
-        """
-        return re.compile(r"(?<!\w)" + re.escape(normalized_term) + r"(?!\w)")
-
     # ------------------------------------------------------------------
     # Matching
     # ------------------------------------------------------------------
@@ -328,21 +312,14 @@ class ContentFilter(BaseValidator):
     def _find(self, item: _Blocked, norm_text: str) -> _Match | None:
         """Return the earliest match of one term in the normalized text, or ``None``.
 
-        In word-boundary mode the term's precompiled pattern is searched; in substring mode a plain
-        ``str.find`` is used. Both report the character offset into the normalized text — diagnostic
-        only, since the text is never echoed.
+        The term's shared :class:`~aegis._matching.LiteralMatcher` applies the word-boundary or
+        substring rule. The reported offset indexes the normalized text and is diagnostic only,
+        since the text is never echoed.
         """
-        if item.pattern is not None:
-            found = item.pattern.search(norm_text)
-            if found is None:
-                return None
-            offset = found.start()
-        else:
-            offset = norm_text.find(item.normalized)
-            if offset == -1:
-                return None
-
-        return _Match(reference_index=item.reference_index, match_offset=offset, raw=item.raw)
+        span = item.matcher.find_first(norm_text)
+        if span is None:
+            return None
+        return _Match(reference_index=item.reference_index, match_offset=span.start, raw=item.raw)
 
     # ------------------------------------------------------------------
     # Result assembly
