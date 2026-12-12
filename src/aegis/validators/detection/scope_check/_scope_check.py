@@ -63,6 +63,17 @@ def _example_score(content_words: set[str], examples: Iterable[str]) -> float:
     return 0.0
 
 
+def _skill_match_score(content: str, skill: Skill) -> float:
+    content = content.lower()
+    words = set(content.split())
+    score = (
+        _tag_score(content, _skill_list(skill, "tags"))
+        + _description_score(words, getattr(skill, "description", None) or "")
+        + _example_score(words, _skill_list(skill, "examples"))
+    )
+    return min(score, d.MAX_SCORE)
+
+
 def _render_skills(skills: Sequence[Skill]) -> str:
     blocks = []
     for number, skill in enumerate(skills, 1):
@@ -133,7 +144,7 @@ class ScopeCheck(BaseValidator):
         self.keyword_ambiguity_threshold = keyword_ambiguity_threshold
         self.additional_context = (additional_context or "").strip() or None
         self.fail_closed = fail_closed
-        self.skills: list[Skill] = list(getattr(agent_card, "skills", []))
+        self.skills: list[Skill] = list(getattr(agent_card, "skills", None) or [])
 
     async def validate(self, view: ContentView, metadata: GuardMetadata | None = None) -> ValidationResult:
         """Check the request against the agent's skills.
@@ -222,18 +233,8 @@ class ScopeCheck(BaseValidator):
             },
         )
 
-    def _skill_match_score(self, content: str, skill: Skill) -> float:
-        content = content.lower()
-        words = set(content.split())
-        score = (
-            _tag_score(content, _skill_list(skill, "tags"))
-            + _description_score(words, getattr(skill, "description", None) or "")
-            + _example_score(words, _skill_list(skill, "examples"))
-        )
-        return min(score, d.MAX_SCORE)
-
     def _keyword_validate(self, content: str) -> ValidationResult:
-        scored = [(skill, self._skill_match_score(content, skill)) for skill in self.skills]
+        scored = [(skill, _skill_match_score(content, skill)) for skill in self.skills]
         ranked = sorted(((skill, score) for skill, score in scored if score > 0), key=lambda p: p[1], reverse=True)
 
         if not ranked or ranked[0][1] < self.keyword_match_threshold:
@@ -245,17 +246,22 @@ class ScopeCheck(BaseValidator):
                 threshold=self.keyword_match_threshold,
             )
 
-        if len(ranked) > 1:
-            (_, top), (_, second) = ranked[:2]
-            if second >= self.keyword_match_threshold and top - second < self.keyword_ambiguity_threshold:
-                names = [_skill_name(skill) for skill, _ in ranked[:2]]
-                return self._fail(
-                    f"Ambiguous request. Please clarify which skill to use: {', '.join(names)}",
-                    d.ERROR_AMBIGUOUS_REQUEST,
-                    ambiguous_skills=names,
-                    scores=[top, second],
-                    ambiguity_threshold=self.keyword_ambiguity_threshold,
-                )
+        # Every skill that clears the match threshold and sits close to the best one is a contender.
+        top = ranked[0][1]
+        contenders = [
+            (skill, score)
+            for skill, score in ranked
+            if score >= self.keyword_match_threshold and top - score < self.keyword_ambiguity_threshold
+        ]
+        if len(contenders) > 1:
+            names = [_skill_name(skill) for skill, _ in contenders]
+            return self._fail(
+                f"Ambiguous request. Please clarify which skill to use: {', '.join(names)}",
+                d.ERROR_AMBIGUOUS_REQUEST,
+                ambiguous_skills=names,
+                scores=[score for _, score in contenders],
+                ambiguity_threshold=self.keyword_ambiguity_threshold,
+            )
 
         matched, score = ranked[0]
         return PassedResult(

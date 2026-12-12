@@ -1032,3 +1032,46 @@ class TestScopeCheckHardening:
             ContentView.from_text("analyze data")
         )
         assert isinstance(result, PassedResult)
+
+
+class TestScopeCheckReviewFixes:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("skills", [None, []])
+    async def test_missing_skills_fail_cleanly(self, skills):
+        card = MockAgentCard(name="A")
+        card.skills = skills  # MockAgentCard turns None into []; set it directly
+
+        result = await ScopeCheck(agent_card=card).validate(ContentView.from_text("anything"))
+
+        assert isinstance(result, FailedResult)
+        assert result.error_code == "NO_SKILLS_DEFINED"
+
+    @pytest.mark.asyncio
+    async def test_keyword_ambiguity_reports_every_close_skill(self):
+        card = MockAgentCard(
+            name="A",
+            skills=[MockAgentSkill(id=f"s{i}", name=f"Skill {i}", tags=["data", "report"]) for i in range(3)]
+            + [MockAgentSkill(id="far", name="Far", tags=["unrelated"])],
+        )
+
+        result = await ScopeCheck(agent_card=card).validate(ContentView.from_text("data report"))
+
+        assert isinstance(result, FailedResult)
+        assert result.error_code == "AMBIGUOUS_REQUEST"
+        assert result.details["ambiguous_skills"] == ["Skill 0", "Skill 1", "Skill 2"]
+        assert len(result.details["scores"]) == 3
+
+    @pytest.mark.asyncio
+    async def test_clear_winner_among_several_matches_passes(self):
+        card = MockAgentCard(
+            name="A",
+            skills=[
+                MockAgentSkill(id="strong", name="Strong", tags=["data", "report"]),
+                MockAgentSkill(id="weak", name="Weak", tags=["data"]),
+            ],
+        )
+
+        result = await ScopeCheck(agent_card=card).validate(ContentView.from_text("data report"))
+
+        assert isinstance(result, PassedResult)
+        assert result.details["matched_skill_id"] == "strong"
