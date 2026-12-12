@@ -15,6 +15,7 @@ following [Custom Validators](../custom-validators.md).
 | [`OutputFormatCheck`](detection/output-format-check.md) | Detection | `Guard` | Output that is not valid JSON or does not conform to a configured JSON Schema (draft 2020-12; deterministic, no LLM) |
 | [`PromptLeakageCheck`](detection/prompt-leakage-check.md) | Detection | `Guard` | Output reproducing the system prompt, configured secrets, or canary tokens |
 | [`ContentFilter`](detection/content-filter.md) | Detection | `Guard` | Text containing any of a configured list of blocked terms/phrases (deterministic, literal match) |
+| [`ComplianceCheck`](detection/compliance-check.md) | Detection | `Guard` | Text that violates an operator-declared content policy: literal terms, regular expressions, and (with an injected LLM client) natural-language topic rules |
 | [`FormulaInjectionDetector`](detection/formula-injection-detector.md) | Detection | `Guard` | Input that would begin a spreadsheet formula if written into a CSV/TSV cell — leading `=`/`+`/`-`/`@`, full-width, or control-char initiators (a.k.a. CSV injection; decodes obfuscation first) |
 | [`SizeValidator`](detection/size-validator.md) | Detection | `Guard` | Text exceeding a configured UTF-8 byte-size ceiling |
 | [`SqlInjectionDetector`](detection/sql-injection-detector.md) | Detection | `Guard` | Text carrying a known SQL-injection construct — UNION SELECT, stacked queries, tautologies, comments, time-based probes (decodes obfuscation first) |

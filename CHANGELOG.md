@@ -47,8 +47,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fix it, without ever including the field's actual value. Returns `INVALID_JSON` or
   `SCHEMA_VIOLATION`.
 
+- **`ComplianceCheck` detection validator** (`aegis.validators.detection`): rejects text that
+  violates an operator-declared content policy. A policy is an ordered list of rules, each with a
+  stable id: `LiteralRule` (words or phrases), `PatternRule` (Python regular expressions), and
+  `TopicRule` (natural-language definitions judged by an injected `LLMClient`). Rule types and
+  `Severity` are imported from `aegis.validators.detection.compliance_check`.
+  - Deterministic rules run first; topic rules go to the judge in one call only when no
+    deterministic rule matched, and nothing the judge says overrides a deterministic hit.
+  - Opt-in obfuscation folding (`br1b3` and `b.r.i.b.e` match `bribe`) and opt-in, per-rule
+    fuzzy matching with a conservative edit budget for terms of 6 to 64 characters and up to 4
+    words, reported under its own `COMPLIANCE_RULE_SUSPECTED` code.
+  - Fails closed: unsupported or ill-formed input, oversized input, model failures, unusable
+    replies, and undecided verdicts each have their own `COMPLIANCE_*` code. Results carry rule
+    ids, counts, and categorical reasons only, never the text or the policy text.
+  - No built-in policy or word list, and no new dependency. Importing it loads no model-client
+    stack until a topic rule is configured.
+- **`NormalizationConfig.fold_obfuscation`**: a new opt-in normalization strategy (off in every
+  preset) that joins spaced-out letters and maps look-alike digits and symbols to letters in
+  tokens that hold a letter, so plain numbers stay unchanged. It is meant for matching configured
+  terms; enabling it on `Guard(normalize=...)` would rewrite tokens such as `mp3` for every
+  validator in that guard.
+
 ### Changed
 
+- **`ContentFilter` now shares its matching code with `ComplianceCheck`.** Its behavior, error
+  codes, and details are unchanged.
 - **`httpx` is now a core dependency** (it was previously only transitive via `a2a-sdk`), so the
   OpenAI-compatible client works with a plain `pip install sap-aegis`.
 - **`jsonschema` floor raised to `>=4.18`** for the `referencing`-based registry, so
