@@ -22,11 +22,17 @@ logger = logging.getLogger(__name__)
 Skill = Any
 
 
+# Matches the "<" of an opening or closing fence tag: optional whitespace, optional "/", then a tag
+# name from FENCE_TAGS (case-insensitive). The word boundary keeps ``<conversation_id>`` out.
 _FENCE_TAG = re.compile(rf"<(\s*/?\s*(?:{'|'.join(d.FENCE_TAGS)})\b)", re.IGNORECASE)
 
 
 def _escape_fences(text: str) -> str:
-    """Stop untrusted text from closing a prompt fence early, e.g. with ``</conversation>``."""
+    """Stop untrusted text from closing a prompt fence early, e.g. with ``</conversation>``.
+
+    Only the ``<`` of a matching tag is replaced (with ``&lt;``), so ``</conversation>`` becomes
+    ``&lt;/conversation>`` and everything else is left as written.
+    """
     return _FENCE_TAG.sub(r"&lt;\1", text)
 
 

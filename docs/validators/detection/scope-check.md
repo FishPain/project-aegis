@@ -29,10 +29,8 @@ The request is `view.render()`, so the check applies across all parts of the mes
 passes. An agent card with no skills always fails with `NO_SKILLS_DEFINED`.
 
 Conversation history is read from `GuardMetadata.conversation_history` (oldest first). The history
-and the request are each sent to the model inside a fenced block marked as data, not instructions,
-and any fence tag inside that text (such as `</conversation>`) is escaped so it cannot close the
-fence early. This lowers the risk of prompt injection but cannot remove it: the model still reads
-untrusted text, so treat an LLM pass as a strong signal, not a guarantee.
+and the request are sent to the model inside fenced blocks marked as data; see
+[Prompt fences](#prompt-fences).
 
 ## Constructor Parameters
 
@@ -92,6 +90,42 @@ finally:
 `error_message` is fixed text built from the agent card, safe to show a caller. `details` can carry
 the model's free-text `reasoning` (and its confidence), so log it or show it to operators, but do not
 forward it to the end user who sent the request.
+
+## Prompt fences
+
+In LLM mode the prompt mixes the validator's own instructions with two pieces of text it does not
+control: the request and the conversation history. `ScopeCheck` is a gate, so a request that talks
+the model into answering "matches: true" gets past it. To make that harder, each piece is wrapped in
+a tag the prompt tells the model to treat as data:
+
+```text
+<conversation>
+USER: ...                  <- history, one line per message
+</conversation>
+
+<user_request>
+...                        <- the request
+</user_request>
+```
+
+The tag names (`conversation`, `user_request`) are fixed in the prompt template and listed in
+`FENCE_TAGS` in `_defaults.py`; nothing is generated per call. The fence only helps if the text
+inside it cannot end it, so before the text is inserted, every opening or closing fence tag in it
+has its `<` replaced with `&lt;`. The match is case-insensitive and tolerates whitespace (`</conversation>`,
+`</CONVERSATION >` and `< /conversation>` are all escaped), and ignores other tags and
+lookalikes such as `<conversation_id>`. Everything else in the text is passed through unchanged.
+
+What this does not cover:
+
+- It lowers the risk of prompt injection but cannot remove it: the model still reads the untrusted
+  text, so treat an LLM pass as a strong signal, not a guarantee. Use `fail_closed=True` and keep
+  other validators in front of your agent's tools.
+- Only the request and the history are escaped. The agent card's skills and `additional_context`
+  come from you and are inserted as written.
+- Keyword mode has no prompt, so none of this applies there.
+
+If you edit the prompt template, keep `FENCE_TAGS` in step with the tags it uses. A test fails if a
+tag in the template is missing from the list.
 
 ## Tuning
 

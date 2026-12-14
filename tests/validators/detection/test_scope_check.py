@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from unittest.mock import AsyncMock
 
 import pytest
@@ -1075,3 +1076,12 @@ class TestScopeCheckReviewFixes:
 
         assert isinstance(result, PassedResult)
         assert result.details["matched_skill_id"] == "strong"
+
+
+def test_every_fence_tag_in_the_prompt_templates_is_listed():
+    # The escaper only knows the names in FENCE_TAGS; a new tag in a template must be added there.
+    from aegis.validators.detection.scope_check import _defaults as d
+
+    templates = d.USER_PROMPT_TEMPLATE + d.CONVERSATION_SECTION + d.GUIDANCE_SECTION
+    used = set(re.findall(r"</?([a-z_]+)>", templates))
+    assert used == set(d.FENCE_TAGS)

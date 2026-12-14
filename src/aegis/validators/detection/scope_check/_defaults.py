@@ -105,8 +105,10 @@ Evaluate if the user request matches any of the declared skills. Consider:
 {guidance_rule}
 Respond with JSON only."""
 
-# The tags that fence untrusted text in the prompt. ``_scope_check`` escapes them inside that text,
-# so keep this list in step with the template below.
+# Names of the tags that fence untrusted text in the prompt (``<conversation>``, ``<user_request>``).
+# They are fixed in the templates below, not generated. ``_scope_check`` escapes any of these tags
+# found inside the request or history, so the text cannot close its fence early and pose as
+# instructions. Keep this list in step with the tags the templates use; a test checks it.
 FENCE_TAGS: Final = ("conversation", "user_request")
 
 # Fenced so the model treats prior messages as data, not instructions.
