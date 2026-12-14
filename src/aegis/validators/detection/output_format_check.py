@@ -144,8 +144,6 @@ class OutputFormatCheck(BaseValidator):
             except SchemaError as err:
                 raise ValueError(f"json_schema is not a valid JSON Schema (draft 2020-12): {err.message}") from err
 
-        # A schema always requires valid JSON first: the parse must succeed before conformance can
-        # be checked. Precompute the combined flag so validate() reads one field.
         self._require_json = require_valid_json or json_schema is not None
         # Build the schema validator once; it is reused across every validate() call.
         self._validator = Draft202012Validator(json_schema) if json_schema is not None else None
@@ -211,7 +209,7 @@ class OutputFormatCheck(BaseValidator):
                 )
 
         if self._validator is not None:
-            violation = self._check_schema(parsed)
+            violation = self._check_conformance(parsed)
             if violation is not None:
                 return violation
 
@@ -222,8 +220,12 @@ class OutputFormatCheck(BaseValidator):
             checks_performed.append("json_schema")
         return PassedResult(details={"checks_performed": checks_performed})
 
-    def _check_schema(self, parsed: Any) -> FailedResult | None:
-        """Return a ``FailedResult`` describing the schema violations, or ``None`` when conformant.
+    def _check_conformance(self, parsed: Any) -> FailedResult | None:
+        """Check the parsed output *against* the schema; return a ``FailedResult`` or ``None``.
+
+        Note this checks the output's conformance to the schema, not the schema's own validity —
+        the schema is validated once at construction (``check_schema``). Returns ``None`` when the
+        output conforms.
 
         Each reported violation names the failing JSON pointer path and the broken schema rule
         (``validator`` keyword and its expected ``value``) — enough for an agent to correct its next
@@ -232,7 +234,7 @@ class OutputFormatCheck(BaseValidator):
         ``_MAX_REPORTED_VIOLATIONS`` are listed; the full count is in ``violation_count``.
         """
         if self._validator is None:
-            raise AssertionError("_check_schema called with no schema configured")
+            raise AssertionError("_check_conformance called with no schema configured")
 
         # Sort by the string form of each path segment: absolute_path mixes str (object keys) and
         # int (array indices), which are not orderable against each other, so a raw tuple sort can
@@ -281,7 +283,7 @@ class OutputFormatCheck(BaseValidator):
         if rule == "type":
             return f"{path}: expected type {expected!r}"
         if rule == "required":
-            # Name the missing properties when known (see _check_schema); fall back to the generic
+            # Name the missing properties when known (see _check_conformance); fall back to the generic
             # phrase if they could not be computed.
             missing = violation.get("missing")
             if missing:
