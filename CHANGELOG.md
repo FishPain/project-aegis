@@ -54,9 +54,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Severity` are imported from `aegis.validators.detection.compliance_check`.
   - Deterministic rules run first; topic rules go to the judge in one call only when no
     deterministic rule matched, and nothing the judge says overrides a deterministic hit.
-  - Opt-in obfuscation folding (`br1b3` and `b.r.i.b.e` match `bribe`) and opt-in, per-rule
-    fuzzy matching with a conservative edit budget for terms of 6 to 64 characters and up to 4
-    words, reported under its own `COMPLIANCE_RULE_SUSPECTED` code.
+  - Opt-in normalization (`normalize=True`), opt-in obfuscation folding (`br1b3` and
+    `b.r.i.b.e` match `bribe`), and opt-in, per-rule fuzzy matching with a conservative edit
+    budget for terms of 6 to 64 characters and up to 4 words, reported under its own
+    `COMPLIANCE_RULE_SUSPECTED` code.
   - Fails closed: unsupported or ill-formed input, oversized input, model failures, unusable
     replies, and undecided verdicts each have their own `COMPLIANCE_*` code. Results carry rule
     ids, counts, and categorical reasons only, never the text or the policy text.

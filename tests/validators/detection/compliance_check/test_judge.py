@@ -170,7 +170,9 @@ async def test_non_latin_text_is_sent_readable_not_escaped():
 async def test_judge_receives_the_original_text_not_a_matching_copy():
     original = "ＦＵＬＬ  width\u200b and br1b3"
     client = ScriptedClient(allow_all(1))
-    check = _check(client, ADVICE_RULE, LiteralRule(id="lit", terms=["unrelated"]), fold_obfuscation=True)
+    check = _check(
+        client, ADVICE_RULE, LiteralRule(id="lit", terms=["unrelated"]), normalize=True, fold_obfuscation=True
+    )
     await _validate(check, original)
     assert json.loads(client.calls[0][0][1]["content"])["candidate"] == original
 

@@ -54,11 +54,13 @@ during a model outage, allow the `COMPLIANCE_MODEL_*` codes explicitly in your `
 Literal and pattern rules each match a private, prepared copy of the text. The caller's text is
 never changed, and the judge always receives the original text.
 
-- **Normalization** is on by default (`normalize=True`). It applies Unicode NFKC, strips
-  zero-width and other format characters, and, for literal rules, collapses whitespace.
-  Full-width forms (`ｂｒｉｂｅ`), invisible characters, and extra spacing fold away.
+- **Normalization** is off by default (`normalize=False`), so matching is literal unless you opt
+  in. With `normalize=True`, it applies Unicode NFKC, strips zero-width and other format
+  characters, and, for literal rules, collapses whitespace. Full-width forms (`ｂｒｉｂｅ`),
+  invisible characters, and extra spacing then fold away. Turn it on for any policy that should
+  resist these cheap evasions.
 - **Case** is ignored by default (`case_sensitive=False`), for both literal rules and patterns,
-  even with `normalize=False`. An inline flag such as `(?-i:ID)` keeps part of a pattern
+  with or without `normalize`. An inline flag such as `(?-i:ID)` keeps part of a pattern
   case-sensitive.
 - **Word boundaries.** A literal term matches only where no word character flanks it, so `cat`
   does not match `category`. Terms are literal text, so `C++` matches `C++`. Use
@@ -74,6 +76,10 @@ never changed, and the judge always receives the original text.
   too, and it never applies to patterns or to the text the judge receives. A run of spaced-out
   letters must use one separator throughout, and a one-letter word next to a run with the same
   separator joins it: `a b r i b e` folds to `abribe`, so `bribe` is **not** matched there.
+- **Normalization versus folding.** Both are text normalization steps, but they are separate
+  switches. `normalize` only removes cosmetic differences, and it applies to literal and pattern
+  rules. Folding guesses at intent (it also turns `mp3` into `mpe`), applies to literal rules
+  only, and works with or without `normalize`.
 - **Fuzzy matching** (`fuzzy=True` on a literal rule, off by default) also matches words within a
   small edit distance of a term, to catch typos such as `embezzelment`. Lengths count the term's
   words joined by single spaces, so punctuation does not count: `hack!!` is 4 characters. Terms
@@ -99,8 +105,9 @@ never changed, and the judge always receives the original text.
   string.
 - **Multi-turn escalation and split text.** Each call inspects one supplied text and ignores
   conversation history. A word split across separately validated messages or stream chunks is not
-  matched, so supply complete messages. Items of one view are joined with a newline, so a phrase
-  split at whitespace between items still matches, but a word split mid-token does not.
+  matched, so supply complete messages. Items of one view are joined with a newline. With
+  `normalize=True`, a phrase split at whitespace between items still matches, but a word split
+  mid-token never does.
 - **Non-text content.** A view item that is not text is rejected with
   `COMPLIANCE_UNSUPPORTED_CONTENT`. Under the A2A wrapper, non-text parts never enter the view, so
   they are neither inspected nor certified.
@@ -154,9 +161,9 @@ call.
 | `rules` | `Sequence[LiteralRule \| PatternRule \| TopicRule]` | *(required)* | The policy: 1 to 256 rules with unique ids. The first matching rule in this order is reported as `rule_id`. |
 | `llm_client` | `LLMClient \| None` | `None` | The judge's client. Required if and only if the policy has topic rules. |
 | `direction` | `"input" \| "output" \| None` | `None` | Whether the text is sent to the agent or written by it. Required if and only if the policy has topic rules. |
-| `normalize` | `bool` | `True` | Apply Unicode NFKC normalization and strip format characters; for literal rules, also collapse whitespace. |
+| `normalize` | `bool` | `False` | Apply Unicode NFKC normalization and strip format characters; for literal rules, also collapse whitespace. Recommended for evasion resistance. |
 | `case_sensitive` | `bool` | `False` | When `False`, literal and pattern matching ignore case. |
-| `fold_obfuscation` | `bool` | `False` | Fold look-alike spellings for literal rules. Cannot be combined with `case_sensitive=True`. |
+| `fold_obfuscation` | `bool` | `False` | Fold look-alike spellings for literal rules. Independent of `normalize`. Cannot be combined with `case_sensitive=True`. |
 | `max_input_chars` | `int` | `32768` | The longest text inspected, counting the newlines that join items. Longer text is rejected, never truncated. |
 
 Two judge budgets are fixed. A judge request, counting both messages and the reply schema, may be
@@ -216,6 +223,7 @@ check = ComplianceCheck(
         LiteralRule(id="no-project-names", terms=["bluefinch"], fuzzy=True),
         PatternRule(id="no-ticket-ids", patterns=[r"\bTKT-\d{6}\b"]),
     ],
+    normalize=True,
     fold_obfuscation=True,
 )
 guard = Guard("output").use(check)

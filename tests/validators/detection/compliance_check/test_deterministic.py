@@ -79,7 +79,7 @@ async def test_substring_boundary_matches_inside_words_and_unspaced_scripts():
 
 
 async def test_multi_word_phrase_matches_across_extra_whitespace():
-    assert await _code("pay by credit \t  card", _literal("credit card")) == MATCHED
+    assert await _code("pay by credit \t  card", _literal("credit card"), normalize=True) == MATCHED
 
 
 async def test_literal_matches_regardless_of_quotation_or_negation():
@@ -112,8 +112,17 @@ async def test_match_count_counts_distinct_rules_not_occurrences():
         "bri\u00adbe",  # soft hyphen is stripped
     ],
 )
-async def test_default_normalization_folds_cosmetic_variants(text):
-    assert await _code(text, _literal("bribe")) == MATCHED
+async def test_normalization_folds_cosmetic_variants(text):
+    assert await _code(text, _literal("bribe"), normalize=True) == MATCHED
+
+
+@pytest.mark.parametrize(
+    ("text", "term"),
+    [("ｂｒｉｂｅ", "bribe"), ("bri\u200bbe", "bribe"), ("bri\u00adbe", "bribe"), ("credit  card", "credit card")],
+)
+async def test_normalization_is_off_by_default(text, term):
+    # Matching is literal unless the operator opts in with normalize=True.
+    assert await _code(text, _literal(term)) is None
 
 
 async def test_casefold_treats_sharp_s_and_ss_alike():
@@ -123,7 +132,7 @@ async def test_casefold_treats_sharp_s_and_ss_alike():
 
 async def test_combining_marks_compose_before_matching():
     # "e" + U+0301 composes to "é" under NFKC, so it matches the precomposed term.
-    assert await _code("cafe\u0301", _literal("caf\u00e9")) == MATCHED
+    assert await _code("cafe\u0301", _literal("caf\u00e9"), normalize=True) == MATCHED
 
 
 async def test_normalize_false_keeps_case_insensitive_matching():
@@ -146,7 +155,7 @@ async def test_homoglyphs_are_a_documented_miss():
 
 async def test_term_empty_after_normalization_is_rejected():
     with pytest.raises(ValueError, match="empty after normalization"):
-        ComplianceCheck(rules=[_literal("\u200b\u200b")])
+        ComplianceCheck(rules=[_literal("\u200b\u200b")], normalize=True)
 
 
 # ---------------------------------------------------------------------------
@@ -420,7 +429,7 @@ async def test_zero_length_matches_are_ignored():
 
 
 async def test_pattern_copy_strips_format_characters_under_normalize():
-    assert await _code("TKT\u200b-1", _pattern(r"TKT-\d")) == MATCHED
+    assert await _code("TKT\u200b-1", _pattern(r"TKT-\d"), normalize=True) == MATCHED
     assert await _code("TKT\u200b-1", _pattern(r"TKT-\d"), normalize=False) is None
 
 

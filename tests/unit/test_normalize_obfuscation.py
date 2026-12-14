@@ -74,8 +74,8 @@ def test_ordinary_text_and_short_runs_are_unchanged(text):
     ["error 505 today", "order 1515", "room 7357", "$500", "+1 415", "@2024", "0.75", "2024-01-05"],
 )
 def test_tokens_without_a_letter_are_unchanged(text):
-    # Leetspeak mixes look-alikes with real letters. A number has none, so folding it would only
-    # let "505" match the term "sos".
+    # A disguised word such as "br1b3" mixes look-alikes with real letters. A number has none, so
+    # folding it would only let "505" match the term "sos".
     assert fold_obfuscation(text) == text
 
 

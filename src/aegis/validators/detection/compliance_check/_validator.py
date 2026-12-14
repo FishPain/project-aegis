@@ -121,6 +121,23 @@ class ComplianceCheck(BaseValidator):
     Run this validator under ``Guard(normalize=False)``: engine normalization folds homoglyphs
     before any validator runs, so the judge would receive folded text.
 
+    **Normalization and obfuscation folding.** Both are steps of the same text normalization
+    (:class:`aegis.NormalizationConfig`), and both change only the private matching copies. They
+    are separate switches for four reasons:
+
+    1. ``normalize`` removes only cosmetic differences: full-width letters (``ｂｒｉｂｅ``),
+       invisible characters, and extra spaces. It never changes the words.
+    2. ``fold_obfuscation`` replaces digits and symbols that look like letters, so ``br1b3``
+       becomes ``bribe``. This is a guess, and it can be wrong: ``mp3`` becomes ``mpe`` too.
+    3. ``normalize`` applies to literal and pattern rules. ``fold_obfuscation`` applies to literal
+       rules only, because a pattern that says ``\\d`` means a real digit.
+    4. Each works without the other. Folding replaces look-alikes with lowercase letters, so it
+       cannot be combined with ``case_sensitive=True``.
+
+    Turn on ``normalize`` to stop cosmetic tricks. Also turn on ``fold_obfuscation`` when people
+    are likely to disguise terms with digits and symbols, and accept that some ordinary words,
+    such as ``mp3``, are folded too.
+
     **Failures.** Every expected model failure becomes a specific ``COMPLIANCE_MODEL_*`` code,
     never a pass and never a violation. There is no retry, no fallback model, and no fail-open
     switch. ``asyncio.CancelledError``, a ``ValueError`` from the client (a caller bug under the
@@ -191,7 +208,7 @@ class ComplianceCheck(BaseValidator):
         *,
         llm_client: LLMClient | None = None,
         direction: Direction | None = None,
-        normalize: bool = True,
+        normalize: bool = False,
         case_sensitive: bool = False,
         fold_obfuscation: bool = False,
         max_input_chars: int = DEFAULT_MAX_INPUT_CHARS,
@@ -214,17 +231,22 @@ class ComplianceCheck(BaseValidator):
                 written by it. Required if and only if the policy has topic rules, because a rule
                 can mean different things for a request and a response, and the deterministic
                 stage never reads it.
-            normalize: When ``True`` (default), apply Unicode NFKC normalization and strip format
-                characters before matching, and collapse whitespace for literal rules. Folds
-                full-width forms, zero-width characters, and extra spacing.
+            normalize: When ``True``, apply Unicode NFKC normalization and strip format
+                characters before matching, and collapse whitespace for literal rules, so
+                full-width forms, zero-width characters, and extra spacing no longer evade a
+                rule. Off by default, so matching is literal unless you opt in. See
+                "Normalization and obfuscation folding" above for how it differs from
+                ``fold_obfuscation``.
             case_sensitive: When ``False`` (default), literal and pattern matching ignore case.
-                This works even with ``normalize=False``. Inline flags such as ``(?-i:...)`` keep
+                This works with or without ``normalize``. Inline flags such as ``(?-i:...)`` keep
                 part of a pattern case-sensitive.
             fold_obfuscation: When ``True``, join spaced-out letters and map look-alike digits
                 and symbols to letters for literal rules (``br1b3`` and ``b.r.i.b.e`` match
                 ``bribe``). Plain numbers are never folded. Off by default because mixed tokens
                 such as ``mp3`` carry meaning in ordinary text. Never applied to patterns or to
-                the text the judge receives.
+                the text the judge receives. It works with or without ``normalize``, but it
+                requires ``case_sensitive=False``, because the folded letters are lowercase. See
+                "Normalization and obfuscation folding" above.
             max_input_chars: The longest text, counting the newlines that join items, the
                 validator will inspect. Default 32,768.
 
@@ -299,8 +321,8 @@ class ComplianceCheck(BaseValidator):
 
         Args:
             view: The text to check. Every item must be ``TEXT`` with a ``str`` value. Items are
-                joined with ``"\\n"`` (``view.render()``), so a phrase split across items is
-                matched only where the split is at whitespace.
+                joined with ``"\\n"`` (``view.render()``). With ``normalize=True``, a phrase split
+                across items is matched where the split is at whitespace.
             metadata: Not read in this version. No conversation history is used.
 
         Returns:

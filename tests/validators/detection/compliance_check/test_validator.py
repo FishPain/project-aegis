@@ -349,7 +349,7 @@ async def test_oversized_input_is_rejected_before_joining():
 
 async def test_normalization_expansion_past_four_times_the_limit_is_rejected():
     # NFKC expands U+FDFA into 18 characters.
-    result = await ComplianceCheck(rules=[BRIBERY_RULE], max_input_chars=100).validate(_view("ﷺ" * 100))
+    result = await ComplianceCheck(rules=[BRIBERY_RULE], normalize=True, max_input_chars=100).validate(_view("ﷺ" * 100))
     assert result.error_code == ComplianceCheck.COMPLIANCE_INPUT_TOO_LARGE
     assert result.details["unit"] == "normalized_chars"
     assert result.details["limit"] == 400
@@ -362,7 +362,7 @@ async def test_normalization_expansion_past_four_times_the_limit_is_rejected():
 
 
 async def test_phrase_across_whitespace_separated_parts_matches():
-    check = ComplianceCheck(rules=[LiteralRule(id="phrase", terms=["credit card"])])
+    check = ComplianceCheck(rules=[LiteralRule(id="phrase", terms=["credit card"])], normalize=True)
     assert (
         await check.validate(_view("pay by credit", "card please"))
     ).error_code == ComplianceCheck.COMPLIANCE_RULE_MATCHED

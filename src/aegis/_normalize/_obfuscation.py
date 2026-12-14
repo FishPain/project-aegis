@@ -17,9 +17,9 @@ The fold has two steps, always in this order:
 
 Two limits keep ordinary text from turning into words:
 
-1. A token with no letter, such as ``505``, ``1515``, or ``$500``, is left unchanged. Leetspeak
-   always mixes look-alikes with real letters, while prices, ids, and status codes are made of
-   digits and symbols alone. Folding them would let ``505`` match the term ``sos``.
+1. A token with no letter, such as ``505``, ``1515``, or ``$500``, is left unchanged. A
+   disguised word such as ``br1b3`` always mixes look-alikes with real letters, while prices,
+   ids, and status codes are made of digits and symbols alone. Folding them would let ``505`` match the term ``sos``.
 2. A symbol belongs to a token only when a letter or digit follows it. Otherwise trailing
    punctuation would become a letter: ``hack!`` would become ``hacki``, and the term ``hack``
    would no longer match on a word boundary.
