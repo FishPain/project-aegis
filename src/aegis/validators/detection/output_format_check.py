@@ -160,34 +160,23 @@ class OutputFormatCheck(BaseValidator):
         raw_output = view.render()
 
         try:
-            # parse_constant rejects NaN/Infinity/-Infinity: json.loads accepts them by default,
-            # but they are not valid JSON (RFC 8259) and a strict downstream parser would reject
-            # them — so INVALID_JSON must too. Without this, Infinity even satisfies a
-            # {"type": "number"} schema.
+            # Reject NaN/Infinity
             parsed = json.loads(raw_output, parse_constant=_reject_non_finite)
         except json.JSONDecodeError as err:
-            # Report the parse position (line/column), never the raw output — the position is a
-            # safe, actionable observation for a retry; the content may be sensitive.
             return FailedResult(
                 error_code=self.INVALID_JSON,
                 error_message=f"Output is not valid JSON: {err.msg} (line {err.lineno}, column {err.colno}).",
                 details={"reason": err.msg, "line": err.lineno, "column": err.colno},
             )
         except ValueError as err:
-            # Two positionless ValueErrors (neither a JSONDecodeError) land here: the
-            # parse_constant hook's raise on a non-finite constant, and CPython's own int
-            # string-conversion limit on a huge integer literal (>4300 digits, a DoS guard).
-            # Both are invalid/unsafe JSON — report with the same INVALID_JSON shape.
+            # Drops the 4300 literal case.
             return FailedResult(
                 error_code=self.INVALID_JSON,
                 error_message=f"Output is not valid JSON: {err}.",
                 details={"reason": str(err)},
             )
         except RecursionError:
-            # Deeply nested output (e.g. "[" * 100000) overflows json.loads's recursive parser.
-            # Guard runs validators through asyncio.gather without catching, so an uncaught
-            # RecursionError would crash the whole validate() call — agent output is untrusted,
-            # so turn it into a clean rejection instead.
+            # Prevent deep recursion from heavily nested json
             return FailedResult(
                 error_code=self.INVALID_JSON,
                 error_message="Output is not valid JSON: nesting too deep.",
@@ -221,9 +210,7 @@ class OutputFormatCheck(BaseValidator):
         if self._validator is None:
             raise AssertionError("_check_conformance called with no schema configured")
 
-        # Sort by the string form of each path segment: absolute_path mixes str (object keys) and
-        # int (array indices), which are not orderable against each other, so a raw tuple sort can
-        # raise TypeError. Stringifying gives a stable, crash-free ordering for a readable message.
+        # Sort errors by string to ensure the order of output is stable
         errors = sorted(self._validator.iter_errors(parsed), key=lambda e: [str(p) for p in e.absolute_path])
         if not errors:
             return None
@@ -240,10 +227,7 @@ class OutputFormatCheck(BaseValidator):
             }
             if error.validator == "required":
                 # Name exactly which required properties are missing, so the retry observation is
-                # actionable instead of just "something required is absent". The names come from the
-                # schema's required list, not from instance values, so surfacing them leaks nothing
-                # the schema author did not already write. (A valid 'required' always applies to an
-                # object; guard isinstance so a malformed schema can't blow up here.)
+                # actionable instead of just "something required is absent".
                 instance = error.instance
                 if isinstance(instance, dict) and isinstance(error.validator_value, list):
                     violation["missing"] = [key for key in error.validator_value if key not in instance]
