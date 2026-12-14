@@ -42,9 +42,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     those validators ship.)
 - **`OutputFormatCheck`** — deterministic, detect-only output validator that rejects agent
   output which is not valid JSON or does not conform to a configured JSON Schema (draft 2020-12).
-  No LLM: it checks structure, not meaning. Failures name the failing JSON pointer path and the
-  broken schema rule as a retry observation, and never echo the offending value. Returns
-  `INVALID_JSON` or `SCHEMA_VIOLATION`.
+  No LLM: it checks structure, not meaning. On failure it reports which field failed and which
+  schema rule it broke (e.g. `age: expected type 'number'`) so the agent can be re-prompted to
+  fix it, without ever including the field's actual value. Returns `INVALID_JSON` or
+  `SCHEMA_VIOLATION`.
 
 ### Changed
 

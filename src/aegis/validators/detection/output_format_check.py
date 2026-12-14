@@ -97,13 +97,14 @@ class OutputFormatCheck(BaseValidator):
     INVALID_JSON: Final = "INVALID_JSON"
     SCHEMA_VIOLATION: Final = "SCHEMA_VIOLATION"
 
-    # How many individual schema violations to name in the failure. A single bad output can produce
-    # dozens of errors; a handful is enough for an agent to course-correct without an unbounded
-    # observation. The total count is always reported in details["violation_count"].
+    # The maximum number of individual schema violations to name in the failure. A single bad output
+    # can produce dozens of errors; a handful is enough for an agent to course-correct without an
+    # unbounded observation. The total count is always reported in details["violation_count"].
     _MAX_REPORTED_VIOLATIONS: Final = 5
 
     def __init__(
         self,
+        *,
         json_schema: dict[str, Any] | None = None,
         require_valid_json: bool = False,
     ) -> None:
@@ -143,8 +144,6 @@ class OutputFormatCheck(BaseValidator):
             except SchemaError as err:
                 raise ValueError(f"json_schema is not a valid JSON Schema (draft 2020-12): {err.message}") from err
 
-        self._json_schema = json_schema
-        self._require_valid_json = require_valid_json
         # A schema always requires valid JSON first: the parse must succeed before conformance can
         # be checked. Precompute the combined flag so validate() reads one field.
         self._require_json = require_valid_json or json_schema is not None
