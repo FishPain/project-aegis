@@ -96,6 +96,7 @@ nav:
     - Authoring Guide: validators/authoring-guide.md
     - Detection:
       - Length Validator: validators/detection/length-validator.md
+      - Output Format Check: validators/detection/output-format-check.md
       - Prompt Leakage Check: validators/detection/prompt-leakage-check.md
       - Size Validator: validators/detection/size-validator.md
       - Content Filter: validators/detection/content-filter.md

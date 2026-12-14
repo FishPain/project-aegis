@@ -123,6 +123,7 @@ safe_response = result.output if result.was_mutated else agent_response
 | `LengthValidator` | Text below `min_length` or above `max_length` characters |
 | `SizeValidator` | Text exceeding a UTF-8 byte-size limit |
 | `PromptLeakageCheck` | Output that reproduces the system prompt, secrets, or canary tokens |
+| `OutputFormatCheck` | Output that is not valid JSON or does not conform to a configured JSON Schema |
 | `XssDetector` | Text carrying a known XSS vector, after decoding obfuscation |
 | `XxeDetector` | XML carrying an external entity (XXE) injection payload |
 | `SqlInjectionDetector` | Text carrying a known SQL-injection construct, after decoding obfuscation |
