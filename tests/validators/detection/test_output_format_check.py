@@ -31,16 +31,23 @@ async def test_non_json_fails_parse():
     assert set(failure.details) == {"reason", "line", "column"}
 
 
-async def test_empty_output_fails_parse_when_json_required():
+async def test_empty_output_fails_parse():
     # No "empty passes" exemption: empty string is not valid JSON.
-    result = await _guard(require_valid_json=True).validate("")
+    result = await _guard().validate("")
     assert result.failures[0].error_code == OutputFormatCheck.INVALID_JSON
 
 
-async def test_require_valid_json_accepts_any_json_type():
-    # Scalars, arrays, objects are all valid JSON when no schema constrains the shape.
+async def test_json_only_accepts_any_json_type():
+    # With no schema, the validator checks only that the output is valid JSON; any JSON type passes.
     for payload in ("42", "true", '"a string"', "[1, 2, 3]", "{}"):
-        assert not (await _guard(require_valid_json=True).validate(payload)).has_failures
+        assert not (await _guard().validate(payload)).has_failures
+
+
+async def test_bare_construction_is_json_only_and_passes_valid_json():
+    # OutputFormatCheck() with no schema is a valid "JSON only" config (no fail-closed error).
+    result = await _guard().validate('{"anything": 1}')
+    assert not result.has_failures
+    assert result.results[0].details["checks_performed"] == ["json_parse"]
 
 
 async def test_missing_required_property_fails_schema():
@@ -93,11 +100,6 @@ async def test_violations_are_capped_but_count_is_total():
     assert len(failure.details["violations"]) == OutputFormatCheck._MAX_REPORTED_VIOLATIONS
 
 
-def test_no_check_configured_fails_closed():
-    with pytest.raises(ValueError):
-        OutputFormatCheck()
-
-
 def test_malformed_schema_rejected_at_construction():
     # "type": 123 is not a valid draft 2020-12 schema; reject at construction, not per-call.
     with pytest.raises(ValueError):
@@ -125,7 +127,7 @@ async def test_object_key_appears_in_path_under_additional_properties():
 @pytest.mark.parametrize("payload", ["NaN", "Infinity", "-Infinity", '{"a": NaN}'])
 async def test_non_finite_numbers_are_invalid_json(payload):
     # json.loads accepts these by default, but they are not valid JSON (RFC 8259).
-    result = await _guard(require_valid_json=True).validate(payload)
+    result = await _guard().validate(payload)
     assert result.failures[0].error_code == OutputFormatCheck.INVALID_JSON
 
 
@@ -139,12 +141,12 @@ async def test_deeply_nested_output_is_rejected_not_crashed():
     # A pathological nesting depth overflows json.loads's recursive parser; it must become a clean
     # INVALID_JSON rejection, not a RecursionError escaping Guard.validate.
     payload = "[" * 100_000 + "]" * 100_000
-    result = await _guard(require_valid_json=True).validate(payload)
+    result = await _guard().validate(payload)
     assert result.failures[0].error_code == OutputFormatCheck.INVALID_JSON
 
 
 async def test_huge_integer_literal_is_rejected_not_crashed():
     # CPython caps int<->str conversion at 4300 digits (a DoS guard); json.loads re-raises it as a
     # bare ValueError, which must surface as INVALID_JSON rather than escaping.
-    result = await _guard(require_valid_json=True).validate("9" * 5000)
+    result = await _guard().validate("9" * 5000)
     assert result.failures[0].error_code == OutputFormatCheck.INVALID_JSON

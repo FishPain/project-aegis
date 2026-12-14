@@ -58,9 +58,9 @@ class OutputFormatCheck(BaseValidator):
     A deterministic, text-only, **detect-only** output validator. It runs under ``Guard`` and
     performs structural checks on an agent's candidate output, in this order:
 
-    1. **JSON parse** — the output must be syntactically valid JSON. Enabled whenever a
-       ``json_schema`` is set (you cannot schema-check non-JSON) or ``require_valid_json=True``.
-    2. **Schema conformance** — when ``json_schema`` is set, the parsed value must satisfy it
+    1. **JSON parse** — the output must be syntactically valid JSON. Always runs; this is the
+       baseline check, so bare ``OutputFormatCheck()`` is a valid "JSON only" configuration.
+    2. **Schema conformance** — when a ``json_schema`` is set, the parsed value must also satisfy it
        (types, required properties, nesting, and every other JSON Schema draft 2020-12 keyword).
 
     It is **not** a semantic judge: it does not call an LLM, score quality, or reason about whether
@@ -106,13 +106,13 @@ class OutputFormatCheck(BaseValidator):
         self,
         *,
         json_schema: dict[str, Any] | None = None,
-        require_valid_json: bool = False,
     ) -> None:
         """Configure the structural checks.
 
-        At least one check must be enabled — pass a ``json_schema`` or set
-        ``require_valid_json=True``. With neither, the validator would accept every output, which is
-        a false sense of security, so construction fails closed rather than becoming a silent no-op.
+        The output is **always** required to be valid JSON — that is the baseline check and needs no
+        flag. Passing a ``json_schema`` adds a second check: the parsed output must also conform to
+        that schema. With no schema, the validator still does something useful (it rejects anything
+        that is not parseable JSON), so bare ``OutputFormatCheck()`` is a valid "JSON only" config.
 
         A ``json_schema`` is validated once here against its own meta-schema. A malformed schema is a
         *developer* configuration error, not an *agent* output error, so it is rejected at
@@ -120,31 +120,19 @@ class OutputFormatCheck(BaseValidator):
         failure.
 
         Args:
-            json_schema: A JSON Schema (draft 2020-12) the output must conform to. When set, the
-                output is also required to be valid JSON (you cannot schema-check non-JSON). The
-                root may be any JSON type the schema allows — object, array, or scalar.
-            require_valid_json: When ``True``, require the output to be syntactically valid JSON even
-                when no ``json_schema`` is given. Redundant when a schema is set (a schema already
-                implies this), so it only matters on its own.
+            json_schema: A JSON Schema (draft 2020-12) the output must conform to, in addition to
+                being valid JSON. ``None`` (the default) checks only that the output is valid JSON.
+                The root may be any JSON type the schema allows — object, array, or scalar.
 
         Raises:
-            ValueError: If neither ``json_schema`` nor ``require_valid_json`` is set, or if
-                ``json_schema`` is not a valid JSON Schema (draft 2020-12).
+            ValueError: If ``json_schema`` is not a valid JSON Schema (draft 2020-12).
         """
-        # Fail closed: with no check enabled this validator would pass everything, hiding the fact
-        # that nothing is actually being verified.
-        if json_schema is None and not require_valid_json:
-            raise ValueError(
-                "OutputFormatCheck requires at least one check: pass a json_schema or set require_valid_json=True."
-            )
-
         if json_schema is not None:
             try:
                 Draft202012Validator.check_schema(json_schema)
             except SchemaError as err:
                 raise ValueError(f"json_schema is not a valid JSON Schema (draft 2020-12): {err.message}") from err
 
-        self._require_json = require_valid_json or json_schema is not None
         # Build the schema validator once; it is reused across every validate() call.
         self._validator = Draft202012Validator(json_schema) if json_schema is not None else None
 
@@ -156,9 +144,9 @@ class OutputFormatCheck(BaseValidator):
         """Inspect the candidate output and report whether it is structurally well-formed.
 
         Scans ``view.render()`` — the whole candidate joined into one string — then applies the
-        configured checks in order: JSON parse first, then schema conformance. Empty or
-        whitespace-only output cannot be valid JSON, so it fails the parse check like any other
-        malformed input (there is no implicit "empty passes" exemption when JSON is required).
+        checks in order: JSON parse first (always), then schema conformance (when a schema is set).
+        Empty or whitespace-only output cannot be valid JSON, so it fails the parse check like any
+        other malformed input (there is no implicit "empty passes" exemption).
 
         Args:
             view: The candidate output as a :class:`ContentView`. Never ``None``; may be empty.
@@ -171,51 +159,48 @@ class OutputFormatCheck(BaseValidator):
         """
         raw_output = view.render()
 
-        parsed: Any = None
-        if self._require_json:
-            try:
-                # parse_constant rejects NaN/Infinity/-Infinity: json.loads accepts them by default,
-                # but they are not valid JSON (RFC 8259) and a strict downstream parser would reject
-                # them — so INVALID_JSON must too. Without this, Infinity even satisfies a
-                # {"type": "number"} schema.
-                parsed = json.loads(raw_output, parse_constant=_reject_non_finite)
-            except json.JSONDecodeError as err:
-                # Report the parse position (line/column), never the raw output — the position is a
-                # safe, actionable observation for a retry; the content may be sensitive.
-                return FailedResult(
-                    error_code=self.INVALID_JSON,
-                    error_message=f"Output is not valid JSON: {err.msg} (line {err.lineno}, column {err.colno}).",
-                    details={"reason": err.msg, "line": err.lineno, "column": err.colno},
-                )
-            except ValueError as err:
-                # Two positionless ValueErrors (neither a JSONDecodeError) land here: the
-                # parse_constant hook's raise on a non-finite constant, and CPython's own int
-                # string-conversion limit on a huge integer literal (>4300 digits, a DoS guard).
-                # Both are invalid/unsafe JSON — report with the same INVALID_JSON shape.
-                return FailedResult(
-                    error_code=self.INVALID_JSON,
-                    error_message=f"Output is not valid JSON: {err}.",
-                    details={"reason": str(err)},
-                )
-            except RecursionError:
-                # Deeply nested output (e.g. "[" * 100000) overflows json.loads's recursive parser.
-                # Guard runs validators through asyncio.gather without catching, so an uncaught
-                # RecursionError would crash the whole validate() call — agent output is untrusted,
-                # so turn it into a clean rejection instead.
-                return FailedResult(
-                    error_code=self.INVALID_JSON,
-                    error_message="Output is not valid JSON: nesting too deep.",
-                    details={"reason": "nesting too deep"},
-                )
+        try:
+            # parse_constant rejects NaN/Infinity/-Infinity: json.loads accepts them by default,
+            # but they are not valid JSON (RFC 8259) and a strict downstream parser would reject
+            # them — so INVALID_JSON must too. Without this, Infinity even satisfies a
+            # {"type": "number"} schema.
+            parsed = json.loads(raw_output, parse_constant=_reject_non_finite)
+        except json.JSONDecodeError as err:
+            # Report the parse position (line/column), never the raw output — the position is a
+            # safe, actionable observation for a retry; the content may be sensitive.
+            return FailedResult(
+                error_code=self.INVALID_JSON,
+                error_message=f"Output is not valid JSON: {err.msg} (line {err.lineno}, column {err.colno}).",
+                details={"reason": err.msg, "line": err.lineno, "column": err.colno},
+            )
+        except ValueError as err:
+            # Two positionless ValueErrors (neither a JSONDecodeError) land here: the
+            # parse_constant hook's raise on a non-finite constant, and CPython's own int
+            # string-conversion limit on a huge integer literal (>4300 digits, a DoS guard).
+            # Both are invalid/unsafe JSON — report with the same INVALID_JSON shape.
+            return FailedResult(
+                error_code=self.INVALID_JSON,
+                error_message=f"Output is not valid JSON: {err}.",
+                details={"reason": str(err)},
+            )
+        except RecursionError:
+            # Deeply nested output (e.g. "[" * 100000) overflows json.loads's recursive parser.
+            # Guard runs validators through asyncio.gather without catching, so an uncaught
+            # RecursionError would crash the whole validate() call — agent output is untrusted,
+            # so turn it into a clean rejection instead.
+            return FailedResult(
+                error_code=self.INVALID_JSON,
+                error_message="Output is not valid JSON: nesting too deep.",
+                details={"reason": "nesting too deep"},
+            )
 
         if self._validator is not None:
             violation = self._check_conformance(parsed)
             if violation is not None:
                 return violation
 
-        checks_performed = []
-        if self._require_json:
-            checks_performed.append("json_parse")
+        # json_parse always runs; json_schema only when a schema was configured.
+        checks_performed = ["json_parse"]
         if self._validator is not None:
             checks_performed.append("json_schema")
         return PassedResult(details={"checks_performed": checks_performed})

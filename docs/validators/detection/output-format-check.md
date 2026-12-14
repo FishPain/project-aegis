@@ -12,10 +12,10 @@ validator catches that, fast and without an LLM.
 
 It applies up to two checks, in order:
 
-1. **JSON parse** — the output must be syntactically valid JSON. Enabled whenever a `json_schema`
-   is set (you cannot schema-check non-JSON) or `require_valid_json=True`.
-2. **Schema conformance** — when `json_schema` is set, the parsed value must satisfy it: types,
-   required properties, nesting, and every other [JSON Schema draft
+1. **JSON parse** — the output must be syntactically valid JSON. This always runs; it is the
+   baseline check, so a bare `OutputFormatCheck()` is a valid "JSON only" configuration.
+2. **Schema conformance** — when a `json_schema` is set, the parsed value must also satisfy it:
+   types, required properties, nesting, and every other [JSON Schema draft
    2020-12](https://json-schema.org/specification) keyword. Validation uses the
    [`jsonschema`](https://python-jsonschema.readthedocs.io/) library.
 
@@ -42,18 +42,17 @@ than surfacing later as a spurious output failure.
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `json_schema` | `dict` or `None` | `None` | A JSON Schema (draft 2020-12) the output must conform to. When set, the output is also required to be valid JSON. The root may be any JSON type the schema allows — object, array, or scalar. |
-| `require_valid_json` | `bool` | `False` | When `True`, require the output to be syntactically valid JSON even when no `json_schema` is given. Redundant when a schema is set (a schema already implies this). |
+| `json_schema` | `dict` or `None` | `None` | A JSON Schema (draft 2020-12) the output must conform to, in addition to being valid JSON. `None` checks only that the output is valid JSON. The root may be any JSON type the schema allows — object, array, or scalar. Keyword-only. |
 
-Construction raises `ValueError` when neither `json_schema` nor `require_valid_json` is set (the
-validator would otherwise pass every output), or when `json_schema` is not a valid JSON Schema
+The output is **always** required to be valid JSON, so there is no separate flag for it and no
+"nothing to check" state — a bare `OutputFormatCheck()` is the valid "JSON only" configuration.
+Construction raises `ValueError` only when `json_schema` is given but is not a valid JSON Schema
 (draft 2020-12).
 
 ## Usage
 
-Configure **at least one** check — pass a `json_schema`, set `require_valid_json=True`, or both.
-Passing neither raises `ValueError` at construction, because a validator with nothing to check
-would silently pass every output.
+Construct with no schema to check only that the output is valid JSON, or pass a `json_schema` to
+also require conformance to a shape. `json_schema` is keyword-only.
 
 ```python
 from aegis import Guard
@@ -77,7 +76,7 @@ if result.has_failures:
 To only enforce that the output is parseable JSON, with no schema:
 
 ```python
-guard = Guard("output").use(OutputFormatCheck(require_valid_json=True))
+guard = Guard("output").use(OutputFormatCheck())
 
 result = await guard.validate("this is prose, not json")
 if result.has_failures:
