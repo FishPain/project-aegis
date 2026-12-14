@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from aegis._normalize import NormalizationConfig
+from aegis._normalize import normalize as apply_normalization
 from aegis.metadata import ConversationMessage, GuardMetadata
 from aegis.model_clients import LLMClient, Message, ModelClientError
 from aegis.validators.base import BaseValidator, ContentView, FailedResult, PassedResult, ValidationResult
@@ -79,14 +81,14 @@ def _example_score(content_words: set[str], examples: Iterable[str]) -> float:
     return 0.0
 
 
-def _skill_match_score(content: str, skill: Skill) -> float:
+def _skill_match_score(content: str, skill: Skill, normalize: Callable[[str], str]) -> float:
+    """Score ``content`` against ``skill``. The skill's text goes through ``normalize`` so both sides fold alike."""
     content = content.lower()
     words = set(content.split())
-    score = (
-        _tag_score(content, _skill_list(skill, "tags"))
-        + _description_score(words, getattr(skill, "description", None) or "")
-        + _example_score(words, _skill_list(skill, "examples"))
-    )
+    tags = [normalize(tag) for tag in _skill_list(skill, "tags")]
+    description = normalize(getattr(skill, "description", None) or "")
+    examples = [normalize(example) for example in _skill_list(skill, "examples")]
+    score = _tag_score(content, tags) + _description_score(words, description) + _example_score(words, examples)
     return min(score, d.MAX_SCORE)
 
 
@@ -154,6 +156,7 @@ class ScopeCheck(BaseValidator):
         keyword_match_threshold: float | None = None,
         keyword_ambiguity_threshold: float | None = None,
         additional_context: str | None = None,
+        normalize: bool = False,
     ) -> None:
         """Create a ScopeCheck.
 
@@ -166,6 +169,11 @@ class ScopeCheck(BaseValidator):
             llm_confidence_threshold: LLM mode only. Minimum model confidence (0.0-1.0). Default 0.4.
             additional_context: LLM mode only. Trusted operator guidance added to the prompt.
                 Whitespace-only counts as unset.
+            normalize: Both modes. Normalize the request and conversation history (and, in keyword
+                mode, the skills' tags, description and examples) before use: Unicode compatibility
+                folding, zero-width/format characters stripped, whitespace collapsed. Folds cosmetic
+                changes such as full-width letters or hidden characters. Case is left as written.
+                Off by default, like the other text validators.
             keyword_match_threshold: Keyword mode only. Minimum keyword score (0.0-1.0). Default 0.25.
             keyword_ambiguity_threshold: Keyword mode only. Top keyword scores closer than this are
                 ambiguous (0.0-1.0). Default 0.15.
@@ -208,6 +216,9 @@ class ScopeCheck(BaseValidator):
             "keyword_ambiguity_threshold", keyword_ambiguity_threshold, d.DEFAULT_KEYWORD_AMBIGUITY_THRESHOLD
         )
         self.additional_context = additional_context
+        # Case is not folded: the keyword matcher lowercases by itself and the model should read the
+        # request as written. The other folds (NFKC, format characters, whitespace) are script-safe.
+        self._norm_config = NormalizationConfig.for_validators(case_sensitive=True) if normalize else None
         self.skills: list[Skill] = list(getattr(agent_card, "skills", None) or [])
 
     async def validate(self, view: ContentView, metadata: GuardMetadata | None = None) -> ValidationResult:
@@ -221,11 +232,18 @@ class ScopeCheck(BaseValidator):
         if not self.skills:
             return self._fail("Agent has no declared capabilities", d.ERROR_NO_SKILLS_DEFINED)
 
-        content = view.render()
+        content = self._normalize_text(view.render())
         if self.llm_client is None:
             return self._keyword_validate(content)
-        history = metadata.conversation_history if metadata else []
+        history = [
+            ConversationMessage(role=message["role"], content=self._normalize_text(message["content"]))
+            for message in (metadata.conversation_history if metadata else [])
+        ]
         return await self._llm_validate(self.llm_client, content, history)
+
+    def _normalize_text(self, text: str) -> str:
+        """Return ``text`` folded by the configured profile, or unchanged when ``normalize`` is off."""
+        return text if self._norm_config is None else apply_normalization(text, self._norm_config)
 
     def _build_messages(self, content: str, history: Sequence[ConversationMessage]) -> list[Message]:
         guidance = d.GUIDANCE_SECTION.format(guidance=self.additional_context) if self.additional_context else ""
@@ -296,7 +314,9 @@ class ScopeCheck(BaseValidator):
         )
 
     def _keyword_validate(self, content: str) -> ValidationResult:
-        scored = (_ScoredSkill(skill, _skill_match_score(content, skill)) for skill in self.skills)
+        scored = (
+            _ScoredSkill(skill, _skill_match_score(content, skill, self._normalize_text)) for skill in self.skills
+        )
         ranked = sorted((entry for entry in scored if entry.score > 0), key=lambda entry: entry.score, reverse=True)
         best_score = ranked[0].score if ranked else 0.0
 

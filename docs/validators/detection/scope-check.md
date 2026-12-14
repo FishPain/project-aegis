@@ -51,6 +51,7 @@ and the request are sent to the model inside fenced blocks marked as data; see
 | `llm_client` | selects the mode | `LLMClient \| None` | `None` | Model client for semantic evaluation. `None` selects keyword mode. |
 | `llm_confidence_threshold` | LLM | `float` | `0.4` | Minimum model confidence (0.0-1.0) for a match to count. |
 | `additional_context` | LLM | `str \| None` | `None` | Trusted operator guidance appended to the model prompt. Whitespace-only is treated as unset. |
+| `normalize` | both | `bool` | `False` | Opt in to fold cosmetic changes before matching; see [Normalization](#normalization). |
 | `keyword_match_threshold` | keyword | `float` | `0.25` | Minimum keyword score (0.0-1.0) for a match. |
 | `keyword_ambiguity_threshold` | keyword | `float` | `0.15` | Score gap (0.0-1.0) below which the top keyword matches are ambiguous. |
 
@@ -108,6 +109,25 @@ finally:
 the model's free-text `reasoning` (and its confidence), so log it or show it to operators, but do not
 forward it to the end user who sent the request.
 
+## Normalization
+
+Normalization is **off by default** (opt in with `normalize=True`), like the other text-based
+validators, so nothing is rewritten unless you ask. Turn it on when cosmetic changes to a request
+should not change the verdict: full-width letters (`ｓａｌｅｓ`), zero-width or other invisible
+characters (`sa\u200bles`, with U+200B hidden in the middle), and extra whitespace.
+
+When enabled, the request and the conversation history are normalized before use. In keyword mode the
+skills' tags, description and examples are normalized the same way, so both sides of every comparison
+fold alike. The steps are Unicode compatibility folding (NFKC), stripping zero-width and other format
+characters, and collapsing whitespace. They are script-safe: letters in other scripts are not
+rewritten, and look-alike characters are **not** mapped to ASCII (that stays an engine option,
+`Guard(normalize=True)`). Case is left as written, because keyword matching already ignores case and
+the model should read the request as the user wrote it.
+
+Only the text the check reasons about is changed. Your agent still receives the original request, and
+the result's `details` are unaffected. In LLM mode the model reads the normalized request, so
+whitespace in it (including line breaks) is collapsed to single spaces.
+
 ## Prompt fences
 
 In LLM mode the prompt mixes the validator's own instructions with two pieces of text it does not
@@ -139,6 +159,9 @@ What this does not cover:
   your agent's tools.
 - Only the request and the history are escaped. The agent card's skills and `additional_context`
   come from you and are inserted as written.
+- A fence tag disguised with full-width characters or hidden characters is only recognized, and so
+  escaped, when `normalize=True`; otherwise it reaches the model as written. Enable `normalize` if
+  that matters to you.
 - Keyword mode has no prompt, so none of this applies there.
 
 If you edit the prompt template, keep `FENCE_TAGS` in step with the tags it uses. A test fails if a
