@@ -1085,3 +1085,9 @@ def test_every_fence_tag_in_the_prompt_templates_is_listed():
     templates = d.USER_PROMPT_TEMPLATE + d.CONVERSATION_SECTION + d.GUIDANCE_SECTION
     used = set(re.findall(r"</?([a-z_]+)>", templates))
     assert used == set(d.FENCE_TAGS)
+
+
+def test_options_after_llm_client_are_keyword_only(simple_agent_card):
+    ScopeCheck(simple_agent_card, None, llm_confidence_threshold=0.5)  # card and client may be positional
+    with pytest.raises(TypeError):
+        ScopeCheck(simple_agent_card, None, 0.5)  # type: ignore[misc]

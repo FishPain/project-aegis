@@ -121,6 +121,7 @@ class ScopeCheck(BaseValidator):
         self,
         agent_card: Any,
         llm_client: LLMClient | None = None,
+        *,
         llm_confidence_threshold: float = d.DEFAULT_LLM_CONFIDENCE_THRESHOLD,
         keyword_match_threshold: float = d.DEFAULT_KEYWORD_MATCH_THRESHOLD,
         keyword_ambiguity_threshold: float = d.DEFAULT_KEYWORD_AMBIGUITY_THRESHOLD,

@@ -34,6 +34,8 @@ and the request are sent to the model inside fenced blocks marked as data; see
 
 ## Constructor Parameters
 
+`agent_card` and `llm_client` can be passed positionally; every other parameter is keyword-only.
+
 | Parameter | Type | Default | Description |
 |---|---|---|---|
 | `agent_card` | `AgentCard` | required | The A2A Agent Card; its `skills` (`id`, `name`, `description`, `tags`, `examples`, and optional `mcp_tools`) define the scope. |
