@@ -102,3 +102,49 @@ def test_malformed_schema_rejected_at_construction():
     # "type": 123 is not a valid draft 2020-12 schema; reject at construction, not per-call.
     with pytest.raises(ValueError):
         OutputFormatCheck(json_schema={"type": 123})
+
+
+async def test_required_failure_names_the_missing_property():
+    # Only 'age' is missing; the message and details must name it, not just the full required list.
+    result = await _guard(json_schema=_SCHEMA).validate('{"name": "Ada"}')
+    failure = result.failures[0]
+    assert "'age'" in failure.error_message
+    assert failure.details["violations"][0]["missing"] == ["age"]
+
+
+async def test_object_key_appears_in_path_under_additional_properties():
+    # Documented behavior: under additionalProperties the agent chooses keys, so a key can surface
+    # in the path. The offending *value* ("x") must still never appear.
+    schema = {"type": "object", "additionalProperties": {"type": "number"}}
+    result = await _guard(json_schema=schema).validate('{"some-key": "x"}')
+    failure = result.failures[0]
+    assert "some-key" in failure.error_message
+    assert "x" not in failure.details["violations"][0].get("expected", "")
+
+
+@pytest.mark.parametrize("payload", ["NaN", "Infinity", "-Infinity", '{"a": NaN}'])
+async def test_non_finite_numbers_are_invalid_json(payload):
+    # json.loads accepts these by default, but they are not valid JSON (RFC 8259).
+    result = await _guard(require_valid_json=True).validate(payload)
+    assert result.failures[0].error_code == OutputFormatCheck.INVALID_JSON
+
+
+async def test_infinity_does_not_satisfy_a_number_schema():
+    # Regression: Infinity must not sneak past a {"type": "number"} schema as a valid number.
+    result = await _guard(json_schema={"type": "number"}).validate("Infinity")
+    assert result.failures[0].error_code == OutputFormatCheck.INVALID_JSON
+
+
+async def test_deeply_nested_output_is_rejected_not_crashed():
+    # A pathological nesting depth overflows json.loads's recursive parser; it must become a clean
+    # INVALID_JSON rejection, not a RecursionError escaping Guard.validate.
+    payload = "[" * 100_000 + "]" * 100_000
+    result = await _guard(require_valid_json=True).validate(payload)
+    assert result.failures[0].error_code == OutputFormatCheck.INVALID_JSON
+
+
+async def test_huge_integer_literal_is_rejected_not_crashed():
+    # CPython caps int<->str conversion at 4300 digits (a DoS guard); json.loads re-raises it as a
+    # bare ValueError, which must surface as INVALID_JSON rather than escaping.
+    result = await _guard(require_valid_json=True).validate("9" * 5000)
+    assert result.failures[0].error_code == OutputFormatCheck.INVALID_JSON

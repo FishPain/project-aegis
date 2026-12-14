@@ -16,8 +16,12 @@ LLM); this validator stays fast, deterministic, and dependency-light.
 The ``FailedResult`` it returns is designed to be fed back to the agent as an **observation to
 retry against**: it names the failing field path and the schema rule that was broken (for example
 ``age: expected type 'number'``) so a model can correct its next attempt — but it never echoes the
-offending *value*, so a secret or personal datum in the output is not re-leaked into logs, results,
-or the retry prompt.
+offending instance *value*, so a secret or personal datum stored in a value is not re-leaked into
+logs, results, or the retry prompt. Object **keys**, however, can appear in a path: under a schema
+that accepts arbitrary keys (``additionalProperties`` / ``patternProperties``) the agent chooses the
+key names, so a sensitive key — not value — may surface in the reported path. Keeping the key is a
+deliberate trade-off: masking it would make the retry observation useless when every entry shares a
+schema, as the agent could not tell which entry to fix.
 """
 
 from __future__ import annotations
@@ -36,6 +40,16 @@ from aegis.validators.base import (
     PassedResult,
     ValidationResult,
 )
+
+
+def _reject_non_finite(constant: str) -> Any:
+    """``json.loads(parse_constant=...)`` hook: reject the non-finite JSON constants.
+
+    json's parser calls this for the bare tokens ``NaN``, ``Infinity`` and ``-Infinity`` — none of
+    which are valid JSON. Raising here turns them into an ``INVALID_JSON`` failure instead of
+    silently parsing to a Python ``float``.
+    """
+    raise ValueError(f"non-finite number {constant!r} is not allowed")
 
 
 class OutputFormatCheck(BaseValidator):
@@ -58,7 +72,10 @@ class OutputFormatCheck(BaseValidator):
     to serve as a **retry observation for the agent**: they name the failing JSON pointer path and
     the schema rule that was broken (e.g. ``age: expected type 'number'``) so a model can fix its
     next attempt. They never include the offending instance *value*, so a secret or personal datum
-    in the output is not re-leaked into logs, results, or the retry prompt.
+    stored in a value is not re-leaked into logs, results, or the retry prompt. Object *keys* can
+    appear in a path, though: under an ``additionalProperties`` / ``patternProperties`` schema the
+    agent chooses the key names, so a sensitive key may surface in the reported path (keys are kept
+    deliberately — masking them would leave the agent unable to tell which entry to fix).
 
     Example:
         ```python
@@ -160,7 +177,11 @@ class OutputFormatCheck(BaseValidator):
         parsed: Any = None
         if self._require_json:
             try:
-                parsed = json.loads(raw_output)
+                # parse_constant rejects NaN/Infinity/-Infinity: json.loads accepts them by default,
+                # but they are not valid JSON (RFC 8259) and a strict downstream parser would reject
+                # them — so INVALID_JSON must too. Without this, Infinity even satisfies a
+                # {"type": "number"} schema.
+                parsed = json.loads(raw_output, parse_constant=_reject_non_finite)
             except json.JSONDecodeError as err:
                 # Report the parse position (line/column), never the raw output — the position is a
                 # safe, actionable observation for a retry; the content may be sensitive.
@@ -168,6 +189,26 @@ class OutputFormatCheck(BaseValidator):
                     error_code=self.INVALID_JSON,
                     error_message=f"Output is not valid JSON: {err.msg} (line {err.lineno}, column {err.colno}).",
                     details={"reason": err.msg, "line": err.lineno, "column": err.colno},
+                )
+            except ValueError as err:
+                # Two positionless ValueErrors (neither a JSONDecodeError) land here: the
+                # parse_constant hook's raise on a non-finite constant, and CPython's own int
+                # string-conversion limit on a huge integer literal (>4300 digits, a DoS guard).
+                # Both are invalid/unsafe JSON — report with the same INVALID_JSON shape.
+                return FailedResult(
+                    error_code=self.INVALID_JSON,
+                    error_message=f"Output is not valid JSON: {err}.",
+                    details={"reason": str(err)},
+                )
+            except RecursionError:
+                # Deeply nested output (e.g. "[" * 100000) overflows json.loads's recursive parser.
+                # Guard runs validators through asyncio.gather without catching, so an uncaught
+                # RecursionError would crash the whole validate() call — agent output is untrusted,
+                # so turn it into a clean rejection instead.
+                return FailedResult(
+                    error_code=self.INVALID_JSON,
+                    error_message="Output is not valid JSON: nesting too deep.",
+                    details={"reason": "nesting too deep"},
                 )
 
         if self._validator is not None:
@@ -206,13 +247,21 @@ class OutputFormatCheck(BaseValidator):
             # A JSON Pointer-style path to the offending node; "(root)" when the whole value is at
             # fault (e.g. a top-level type mismatch or a missing required property).
             path = "/".join(str(part) for part in error.absolute_path) or "(root)"
-            violations.append(
-                {
-                    "path": path,
-                    "rule": error.validator,
-                    "expected": error.validator_value,
-                }
-            )
+            violation: dict[str, Any] = {
+                "path": path,
+                "rule": error.validator,
+                "expected": error.validator_value,
+            }
+            if error.validator == "required":
+                # Name exactly which required properties are missing, so the retry observation is
+                # actionable instead of just "something required is absent". The names come from the
+                # schema's required list, not from instance values, so surfacing them leaks nothing
+                # the schema author did not already write. (A valid 'required' always applies to an
+                # object; guard isinstance so a malformed schema can't blow up here.)
+                instance = error.instance
+                if isinstance(instance, dict) and isinstance(error.validator_value, list):
+                    violation["missing"] = [key for key in error.validator_value if key not in instance]
+            violations.append(violation)
 
         summary = "; ".join(self._describe(v) for v in violations)
         return FailedResult(
@@ -233,5 +282,11 @@ class OutputFormatCheck(BaseValidator):
         if rule == "type":
             return f"{path}: expected type {expected!r}"
         if rule == "required":
+            # Name the missing properties when known (see _check_schema); fall back to the generic
+            # phrase if they could not be computed.
+            missing = violation.get("missing")
+            if missing:
+                names = ", ".join(repr(name) for name in missing)
+                return f"{path}: missing required property {names}"
             return f"{path}: missing required property"
         return f"{path}: failed {rule!r} constraint"

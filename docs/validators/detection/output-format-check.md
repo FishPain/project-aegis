@@ -27,8 +27,12 @@ deterministic, and dependency-light.
 The `FailedResult` it returns is built to serve as a **retry observation for the agent**: it names
 the failing JSON pointer path and the schema rule that was broken (for example
 `age: expected type 'number'`) so a model can correct its next attempt. It **never** echoes the
-offending instance *value*, so a secret or personal datum in the output is not re-leaked into your
-logs, results, or the retry prompt.
+offending instance *value*, so a secret or personal datum stored in a value is not re-leaked into
+your logs, results, or the retry prompt. Object **keys** can appear in a path, though: under a
+schema that accepts arbitrary keys (`additionalProperties` / `patternProperties`) the agent chooses
+the key names, so a sensitive *key* — not value — may surface in the reported path. Keys are kept
+deliberately; masking them would make the retry observation useless when many entries share one
+schema, as the agent could not tell which entry to fix.
 
 A malformed `json_schema` is a *developer* configuration error, not an *agent* output error, so it
 is rejected with a `ValueError` at construction (validated once against its own meta-schema) rather
@@ -93,7 +97,8 @@ the result is `INVALID_JSON` and the schema is never consulted.
 ## Failure Details
 
 Fields populated on `FailedResult.details`. They are retry-safe: they name field paths and the
-rules that were broken, but **never** the offending instance value.
+rules that were broken, but **never** the offending instance value. (Object keys can appear in a
+path under an `additionalProperties` / `patternProperties` schema — see the note above.)
 
 On `INVALID_JSON`:
 
