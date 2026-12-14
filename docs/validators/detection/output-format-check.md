@@ -12,8 +12,7 @@ validator catches that, fast and without an LLM.
 
 It applies up to two checks, in order:
 
-1. **JSON parse** — the output must be syntactically valid JSON. This always runs; it is the
-   baseline check, so a bare `OutputFormatCheck()` is a valid "JSON only" configuration.
+1. **JSON parse** — It will parse the input to ensure it is syntactically valid JSON.
 2. **Schema conformance** — when a `json_schema` is set, the parsed value must also satisfy it:
    types, required properties, nesting, and every other [JSON Schema draft
    2020-12](https://json-schema.org/specification) keyword. Validation uses the
