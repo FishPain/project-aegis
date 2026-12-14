@@ -93,6 +93,8 @@ def _skill_match_score(content: str, skill: Skill) -> float:
 def _unit_interval(name: str, value: float | None, default: float) -> float:
     if value is None:
         return default
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise TypeError(f"{name} must be a number between 0.0 and 1.0, got {value!r}.")
     if not 0.0 <= value <= 1.0:  # also false for NaN
         raise ValueError(f"{name} must be between 0.0 and 1.0, got {value!r}.")
     return value
@@ -102,7 +104,7 @@ def _reject_options(explanation: str, **options: object) -> None:
     """Raise if any of ``options`` was set; they belong to the mode this ScopeCheck is not using."""
     given = [name for name, value in options.items() if value is not None]
     if given:
-        raise ValueError(f"{', '.join(given)} {explanation}")
+        raise ValueError(f"Cannot use {', '.join(given)}: {explanation}")
 
 
 def _render_skills(skills: Sequence[Skill]) -> str:
@@ -169,7 +171,8 @@ class ScopeCheck(BaseValidator):
                 ambiguous (0.0-1.0). Default 0.15.
 
         Raises:
-            TypeError: ``llm_client`` is not an ``LLMClient`` (for example a model name string).
+            TypeError: ``llm_client`` is not an ``LLMClient`` (for example a model name string), or a
+                threshold is not a number.
             ValueError: An option for the other mode is set, or a threshold is outside 0.0-1.0. The
                 modes never run together, so an option for the unused one would be silently ignored.
         """
@@ -182,13 +185,13 @@ class ScopeCheck(BaseValidator):
         additional_context = (additional_context or "").strip() or None
         if llm_client is None:
             _reject_options(
-                "only apply with an llm_client; without one, keyword matching is used and would ignore them.",
+                "these are LLM-mode options but no llm_client was given, so keyword matching would ignore them.",
                 llm_confidence_threshold=llm_confidence_threshold,
                 additional_context=additional_context,
             )
         else:
             _reject_options(
-                "only apply to keyword mode (no llm_client); with a client they would be ignored.",
+                "these are keyword-mode options but an llm_client was given, so they would be ignored.",
                 keyword_match_threshold=keyword_match_threshold,
                 keyword_ambiguity_threshold=keyword_ambiguity_threshold,
             )

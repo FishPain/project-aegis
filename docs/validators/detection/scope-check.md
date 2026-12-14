@@ -58,7 +58,8 @@ The two modes are exclusive, so an option only means something in its own mode. 
 `ValueError` if you pass an LLM option without an `llm_client`, or a keyword option with one, instead
 of silently ignoring it (otherwise a stricter-looking `keyword_match_threshold` would do nothing while
 the model decides). It also raises `ValueError` for a threshold outside 0.0-1.0, and `TypeError` if
-`llm_client` has no `complete()` method, such as a leftover model name string.
+`llm_client` has no `complete()` method (such as a leftover model name string) or a threshold is not a
+number.
 
 ## Usage
 

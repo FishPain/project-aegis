@@ -1083,3 +1083,25 @@ class TestScopeCheckConstructorValidation:
     def test_model_name_instead_of_client_is_rejected(self, simple_agent_card):
         with pytest.raises(TypeError, match="LLMClient"):
             ScopeCheck(simple_agent_card, "gpt-4o-mini")  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize("value", ["0.5", True, [0.5]])
+    def test_non_numeric_threshold_is_a_type_error(self, simple_agent_card, value):
+        with pytest.raises(TypeError, match="must be a number"):
+            ScopeCheck(simple_agent_card, keyword_match_threshold=value)  # type: ignore[arg-type]
+
+    def test_error_message_reads_correctly_for_one_and_many_options(self, simple_agent_card):
+        with pytest.raises(ValueError, match=r"^Cannot use keyword_match_threshold: these are keyword-mode"):
+            ScopeCheck(simple_agent_card, AsyncMock(), keyword_match_threshold=0.5)
+        with pytest.raises(ValueError, match=r"^Cannot use llm_confidence_threshold, additional_context: "):
+            ScopeCheck(simple_agent_card, llm_confidence_threshold=0.5, additional_context="x")
+
+    @pytest.mark.parametrize("llm_option", [{"llm_confidence_threshold": 0.4}, {"additional_context": "x"}])
+    @pytest.mark.parametrize(
+        "keyword_option", [{"keyword_match_threshold": 0.25}, {"keyword_ambiguity_threshold": 0.15}]
+    )
+    def test_explicit_values_equal_to_defaults_still_count_as_set(self, simple_agent_card, llm_option, keyword_option):
+        # "Set" means passed, not "differs from the default", in both modes.
+        with pytest.raises(ValueError):
+            ScopeCheck(simple_agent_card, AsyncMock(), **keyword_option)
+        with pytest.raises(ValueError):
+            ScopeCheck(simple_agent_card, **llm_option)
