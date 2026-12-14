@@ -180,14 +180,14 @@ class ScopeCheck(BaseValidator):
             llm_confidence_threshold: LLM mode only. Minimum model confidence (0.0-1.0). Default 0.4.
             additional_context: LLM mode only. Trusted operator guidance added to the prompt.
                 Whitespace-only counts as unset.
-            normalize: Both modes. Normalize the request and conversation history (and, in keyword
-                mode, the skills' tags, description and examples) before use: Unicode compatibility
-                folding, zero-width/format characters stripped, whitespace collapsed. Folds cosmetic
-                changes such as full-width letters or hidden characters. Case is left as written.
-                Off by default, like the other text validators.
             keyword_match_threshold: Keyword mode only. Minimum keyword score (0.0-1.0). Default 0.25.
             keyword_ambiguity_threshold: Keyword mode only. Top keyword scores closer than this are
                 ambiguous (0.0-1.0). Default 0.15.
+            normalize: Keyword mode only. Fold cosmetic changes in the request and in the skills' tags,
+                description and examples before matching: Unicode compatibility folding, zero-width and
+                other format characters stripped, whitespace collapsed. Off by default, like the other
+                text validators. Not available with an ``llm_client``: the model always reads the
+                request as written, so it sees the same text your agent receives.
 
         Raises:
             TypeError: ``llm_client`` is not an ``LLMClient`` (for example a model name string), or a
@@ -213,6 +213,7 @@ class ScopeCheck(BaseValidator):
                 "these are keyword-mode options but an llm_client was given, so they would be ignored.",
                 keyword_match_threshold=keyword_match_threshold,
                 keyword_ambiguity_threshold=keyword_ambiguity_threshold,
+                normalize=normalize or None,
             )
 
         self.agent_card = agent_card
@@ -227,8 +228,8 @@ class ScopeCheck(BaseValidator):
             "keyword_ambiguity_threshold", keyword_ambiguity_threshold, d.DEFAULT_KEYWORD_AMBIGUITY_THRESHOLD
         )
         self.additional_context = additional_context
-        # Case is not folded: the keyword matcher lowercases by itself and the model should read the
-        # request as written. The other folds (NFKC, format characters, whitespace) are script-safe.
+        # Case is not folded because the keyword matcher lowercases by itself. The other folds (NFKC,
+        # format characters, whitespace) are script-safe.
         self._norm_config = NormalizationConfig.for_validators(case_sensitive=True) if normalize else None
         self.skills: list[Skill] = list(getattr(agent_card, "skills", None) or [])
         self._keyword_profiles = (
@@ -246,17 +247,13 @@ class ScopeCheck(BaseValidator):
         if not self.skills:
             return self._fail("Agent has no declared capabilities", d.ERROR_NO_SKILLS_DEFINED)
 
-        content = self._normalize_text(view.render())
         if self.llm_client is None:
-            return self._keyword_validate(content)
-        history = [
-            ConversationMessage(role=message["role"], content=self._normalize_text(message["content"]))
-            for message in (metadata.conversation_history if metadata else [])
-        ]
-        return await self._llm_validate(self.llm_client, content, history)
+            return self._keyword_validate(self._normalize_text(view.render()))
+        history = metadata.conversation_history if metadata else []
+        return await self._llm_validate(self.llm_client, view.render(), history)
 
     def _normalize_text(self, text: str) -> str:
-        """Return ``text`` folded by the configured profile, or unchanged when ``normalize`` is off."""
+        """Fold ``text`` for keyword matching, or return it unchanged when ``normalize`` is off."""
         return text if self._norm_config is None else apply_normalization(text, self._norm_config)
 
     def _build_messages(self, content: str, history: Sequence[ConversationMessage]) -> list[Message]:

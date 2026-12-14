@@ -14,8 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   credentials and temperature live on the client); with no client, a deterministic keyword matcher
   decides. A failed model call (`ModelClientError`) fails the check with `MODEL_UNAVAILABLE`; it
   never falls back to keywords. Options belong to one mode and are rejected in the other, and
-  thresholds are range-checked at construction. `normalize=True` (off by default) folds cosmetic
-  changes such as full-width or zero-width characters before matching. Conversation history comes
+  thresholds are range-checked at construction. `normalize=True` (keyword mode only, off by default)
+  folds cosmetic changes such as full-width or zero-width characters before matching; in LLM mode
+  the model reads the request as written. Conversation history comes
   from `GuardMetadata.conversation_history`, and the request and history are fenced in the prompt
   with fence tags escaped in the text. Fails with `OUT_OF_SCOPE`, `AMBIGUOUS_REQUEST`, `NO_SKILLS_DEFINED`,
   `INVALID_SKILL_ID`, or `MODEL_UNAVAILABLE`; the model's reasoning stays in `details`, not in
