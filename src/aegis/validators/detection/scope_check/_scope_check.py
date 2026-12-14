@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from aegis.metadata import ConversationMessage, GuardMetadata
@@ -21,6 +22,14 @@ logger = logging.getLogger(__name__)
 
 # An A2A ``AgentSkill``, or any object with the same attributes.
 Skill = Any
+
+
+@dataclass(frozen=True)
+class _ScoredSkill:
+    """A skill and how well the keyword matcher thinks the request fits it."""
+
+    skill: Skill
+    score: float
 
 
 # Matches the "<" of an opening or closing fence tag: optional whitespace, optional "/", then a tag
@@ -81,6 +90,21 @@ def _skill_match_score(content: str, skill: Skill) -> float:
     return min(score, d.MAX_SCORE)
 
 
+def _unit_interval(name: str, value: float | None, default: float) -> float:
+    if value is None:
+        return default
+    if not 0.0 <= value <= 1.0:  # also false for NaN
+        raise ValueError(f"{name} must be between 0.0 and 1.0, got {value!r}.")
+    return value
+
+
+def _reject_options(explanation: str, **options: object) -> None:
+    """Raise if any of ``options`` was set; they belong to the mode this ScopeCheck is not using."""
+    given = [name for name, value in options.items() if value is not None]
+    if given:
+        raise ValueError(f"{', '.join(given)} {explanation}")
+
+
 def _render_skills(skills: Sequence[Skill]) -> str:
     blocks = []
     for number, skill in enumerate(skills, 1):
@@ -113,7 +137,8 @@ class ScopeCheck(BaseValidator):
 
     Example:
         ``ScopeCheck(agent_card=card, llm_client=client)`` judges with a model;
-        ``ScopeCheck(agent_card=card)`` uses keyword matching only.
+        ``ScopeCheck(agent_card=card)`` uses keyword matching only. The two modes are exclusive, so
+        each has its own options (see ``__init__``).
 
     See ``docs/validators/detection/scope-check.md`` for error codes and result details.
     """
@@ -123,31 +148,63 @@ class ScopeCheck(BaseValidator):
         agent_card: Any,
         llm_client: LLMClient | None = None,
         *,
-        llm_confidence_threshold: float = d.DEFAULT_LLM_CONFIDENCE_THRESHOLD,
-        keyword_match_threshold: float = d.DEFAULT_KEYWORD_MATCH_THRESHOLD,
-        keyword_ambiguity_threshold: float = d.DEFAULT_KEYWORD_AMBIGUITY_THRESHOLD,
+        llm_confidence_threshold: float | None = None,
+        keyword_match_threshold: float | None = None,
+        keyword_ambiguity_threshold: float | None = None,
         additional_context: str | None = None,
     ) -> None:
         """Create a ScopeCheck.
 
         Args:
             agent_card: The A2A ``AgentCard``; its ``skills`` define the scope.
-            llm_client: Model client for semantic evaluation. The application builds it (model,
-                credentials, and a low temperature such as 0.1 for consistent verdicts) and closes
-                it. ``None`` uses keyword matching only. If the model call fails, the check fails
-                with ``MODEL_UNAVAILABLE``; it never falls back to keywords.
-            llm_confidence_threshold: Minimum model confidence (0.0-1.0) for a match.
-            keyword_match_threshold: Minimum keyword score (0.0-1.0) for a match.
-            keyword_ambiguity_threshold: Top two keyword scores closer than this are ambiguous.
-            additional_context: Trusted operator guidance added to the LLM prompt. Whitespace-only
-                counts as unset; ignored without an ``llm_client``.
+            llm_client: Model client for semantic evaluation, or ``None`` for keyword matching only.
+                The application builds and closes it. The model, credentials and settings such as
+                temperature belong to the client, not to ``ScopeCheck``. If the model call fails, the
+                check fails with ``MODEL_UNAVAILABLE``; it never falls back to keywords.
+            llm_confidence_threshold: LLM mode only. Minimum model confidence (0.0-1.0). Default 0.4.
+            additional_context: LLM mode only. Trusted operator guidance added to the prompt.
+                Whitespace-only counts as unset.
+            keyword_match_threshold: Keyword mode only. Minimum keyword score (0.0-1.0). Default 0.25.
+            keyword_ambiguity_threshold: Keyword mode only. Top keyword scores closer than this are
+                ambiguous (0.0-1.0). Default 0.15.
+
+        Raises:
+            TypeError: ``llm_client`` is not an ``LLMClient`` (for example a model name string).
+            ValueError: An option for the other mode is set, or a threshold is outside 0.0-1.0. The
+                modes never run together, so an option for the unused one would be silently ignored.
         """
+        # Catches a leftover model name (``ScopeCheck(card, "gpt-4o")``) at construction, not on first use.
+        if llm_client is not None and not callable(getattr(llm_client, "complete", None)):
+            raise TypeError(
+                f"llm_client must be an LLMClient with a complete() method, got {type(llm_client).__name__}."
+            )
+
+        additional_context = (additional_context or "").strip() or None
+        if llm_client is None:
+            _reject_options(
+                "only apply with an llm_client; without one, keyword matching is used and would ignore them.",
+                llm_confidence_threshold=llm_confidence_threshold,
+                additional_context=additional_context,
+            )
+        else:
+            _reject_options(
+                "only apply to keyword mode (no llm_client); with a client they would be ignored.",
+                keyword_match_threshold=keyword_match_threshold,
+                keyword_ambiguity_threshold=keyword_ambiguity_threshold,
+            )
+
         self.agent_card = agent_card
         self.llm_client = llm_client
-        self.llm_confidence_threshold = llm_confidence_threshold
-        self.keyword_match_threshold = keyword_match_threshold
-        self.keyword_ambiguity_threshold = keyword_ambiguity_threshold
-        self.additional_context = (additional_context or "").strip() or None
+        self.llm_confidence_threshold = _unit_interval(
+            "llm_confidence_threshold", llm_confidence_threshold, d.DEFAULT_LLM_CONFIDENCE_THRESHOLD
+        )
+        self.keyword_match_threshold = _unit_interval(
+            "keyword_match_threshold", keyword_match_threshold, d.DEFAULT_KEYWORD_MATCH_THRESHOLD
+        )
+        self.keyword_ambiguity_threshold = _unit_interval(
+            "keyword_ambiguity_threshold", keyword_ambiguity_threshold, d.DEFAULT_KEYWORD_AMBIGUITY_THRESHOLD
+        )
+        self.additional_context = additional_context
         self.skills: list[Skill] = list(getattr(agent_card, "skills", None) or [])
 
     async def validate(self, view: ContentView, metadata: GuardMetadata | None = None) -> ValidationResult:
@@ -236,43 +293,45 @@ class ScopeCheck(BaseValidator):
         )
 
     def _keyword_validate(self, content: str) -> ValidationResult:
-        scored = [(skill, _skill_match_score(content, skill)) for skill in self.skills]
-        ranked = sorted(((skill, score) for skill, score in scored if score > 0), key=lambda p: p[1], reverse=True)
+        scored = (_ScoredSkill(skill, _skill_match_score(content, skill)) for skill in self.skills)
+        ranked = sorted((entry for entry in scored if entry.score > 0), key=lambda entry: entry.score, reverse=True)
+        best_score = ranked[0].score if ranked else 0.0
 
-        if not ranked or ranked[0][1] < self.keyword_match_threshold:
+        if best_score < self.keyword_match_threshold or not ranked:
+            available = [_skill_name(skill) for skill in self.skills]
             return self._fail(
-                f"{d.OUT_OF_SCOPE_MESSAGE} Available skills: {', '.join(_skill_name(skill) for skill in self.skills)}",
+                f"{d.OUT_OF_SCOPE_MESSAGE} Available skills: {', '.join(available)}",
                 d.ERROR_OUT_OF_SCOPE,
-                available_skills=[_skill_name(skill) for skill in self.skills],
-                best_score=ranked[0][1] if ranked else 0.0,
+                available_skills=available,
+                best_score=best_score,
                 threshold=self.keyword_match_threshold,
             )
 
         # Every skill that clears the match threshold and sits close to the best one is a contender.
-        top = ranked[0][1]
         contenders = [
-            (skill, score)
-            for skill, score in ranked
-            if score >= self.keyword_match_threshold and top - score < self.keyword_ambiguity_threshold
+            entry
+            for entry in ranked
+            if entry.score >= self.keyword_match_threshold
+            and best_score - entry.score < self.keyword_ambiguity_threshold
         ]
         if len(contenders) > 1:
-            names = [_skill_name(skill) for skill, _ in contenders]
+            names = [_skill_name(entry.skill) for entry in contenders]
             return self._fail(
                 f"Ambiguous request. Please clarify which skill to use: {', '.join(names)}",
                 d.ERROR_AMBIGUOUS_REQUEST,
                 ambiguous_skills=names,
-                scores=[score for _, score in contenders],
+                scores=[entry.score for entry in contenders],
                 ambiguity_threshold=self.keyword_ambiguity_threshold,
             )
 
-        matched, score = ranked[0]
+        best = ranked[0]
         return PassedResult(
             validator_name=self.name,
             details={
-                "matched_skill_id": _skill_id(matched),
-                "matched_skill_name": _skill_name(matched),
-                "match_score": score,
-                "mcp_tools": _skill_list(matched, "mcp_tools"),
+                "matched_skill_id": _skill_id(best.skill),
+                "matched_skill_name": _skill_name(best.skill),
+                "match_score": best.score,
+                "mcp_tools": _skill_list(best.skill, "mcp_tools"),
             },
         )
 

@@ -24,9 +24,15 @@ the caller knowing the model was skipped, and would hide the outage. The failure
 `details["reason"]` is the `ModelErrorReason`, so a caller can retry, alert or fail the request as
 it sees fit.
 
-The model, credentials and **temperature** live on the client, not on `ScopeCheck`. Build the client
-with a low temperature, such as `0.1`, for consistent verdicts. See
-[Model-backed clients](../../model-clients.md); the application owns the client's lifecycle.
+The model, its credentials and sampling settings such as temperature belong to the client, not to
+`ScopeCheck`: you choose them when you build the client, and `ScopeCheck` never sets or overrides
+them. The application also owns the client's lifecycle. See [Model-backed clients](../../model-clients.md).
+
+As a starting point, use a low temperature (for example `0.1`) where your client and model support
+one, to keep verdicts consistent. That is a suggestion, not a benchmarked recommendation: we have not
+yet compared models or settings for accuracy, latency or cost, so evaluate your own model against your
+own skills. Not every client or model exposes a temperature setting; if yours does not, use its
+defaults.
 
 The request is `view.render()`, so the check applies across all parts of the message. An empty view
 passes. An agent card with no skills always fails with `NO_SKILLS_DEFINED`.
@@ -39,14 +45,20 @@ and the request are sent to the model inside fenced blocks marked as data; see
 
 `agent_card` and `llm_client` can be passed positionally; every other parameter is keyword-only.
 
-| Parameter | Type | Default | Description |
-|---|---|---|---|
-| `agent_card` | `AgentCard` | required | The A2A Agent Card; its `skills` (`id`, `name`, `description`, `tags`, `examples`, and optional `mcp_tools`) define the scope. |
-| `llm_client` | `LLMClient \| None` | `None` | Model client for semantic evaluation. `None` selects keyword mode only. |
-| `llm_confidence_threshold` | `float` | `0.4` | Minimum model confidence for a match to count (LLM mode). |
-| `keyword_match_threshold` | `float` | `0.25` | Minimum keyword score for a match (keyword mode). |
-| `keyword_ambiguity_threshold` | `float` | `0.15` | Score gap below which the top two keyword matches are ambiguous. |
-| `additional_context` | `str \| None` | `None` | Trusted operator guidance appended to the model prompt. Whitespace-only is treated as unset. Ignored in keyword mode. |
+| Parameter | Mode | Type | Default | Description |
+|---|---|---|---|---|
+| `agent_card` | both | `AgentCard` | required | The A2A Agent Card; its `skills` (`id`, `name`, `description`, `tags`, `examples`, and optional `mcp_tools`) define the scope. |
+| `llm_client` | selects the mode | `LLMClient \| None` | `None` | Model client for semantic evaluation. `None` selects keyword mode. |
+| `llm_confidence_threshold` | LLM | `float` | `0.4` | Minimum model confidence (0.0-1.0) for a match to count. |
+| `additional_context` | LLM | `str \| None` | `None` | Trusted operator guidance appended to the model prompt. Whitespace-only is treated as unset. |
+| `keyword_match_threshold` | keyword | `float` | `0.25` | Minimum keyword score (0.0-1.0) for a match. |
+| `keyword_ambiguity_threshold` | keyword | `float` | `0.15` | Score gap (0.0-1.0) below which the top keyword matches are ambiguous. |
+
+The two modes are exclusive, so an option only means something in its own mode. Construction raises
+`ValueError` if you pass an LLM option without an `llm_client`, or a keyword option with one, instead
+of silently ignoring it (otherwise a stricter-looking `keyword_match_threshold` would do nothing while
+the model decides). It also raises `ValueError` for a threshold outside 0.0-1.0, and `TypeError` if
+`llm_client` has no `complete()` method, such as a leftover model name string.
 
 ## Usage
 

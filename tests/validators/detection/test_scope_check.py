@@ -267,33 +267,6 @@ class TestScopeCheckKeywordMode:
         result = await validator.validate(ContentView.from_text("Please analyze " + "data " * 1000))
         assert isinstance(result, PassedResult)
 
-    @pytest.mark.asyncio
-    async def test_additional_context_ignored_in_keyword_mode(self, simple_agent_card):
-        """Without an llm_client, additional_context is stored but must not affect the
-        keyword-based decision. Two validators, identical except for the field,
-        must produce the same result on the same input.
-        """
-        v_plain = ScopeCheck(agent_card=simple_agent_card)
-        v_with_ctx = ScopeCheck(
-            agent_card=simple_agent_card,
-            additional_context="This must have no effect in keyword mode.",
-        )
-        # Stored on the instance for API consistency, but not consulted.
-        assert v_with_ctx.additional_context == "This must have no effect in keyword mode."
-
-        prompt = "please analyze the sales data"
-        r_plain = await v_plain.validate(ContentView.from_text(prompt))
-        r_ctx = await v_with_ctx.validate(ContentView.from_text(prompt))
-
-        # Same class of result.
-        assert type(r_plain) is type(r_ctx)
-        # For a PassedResult, matched skill IDs must agree; for a FailedResult,
-        # error codes must agree. Compare the discriminating field either way.
-        if isinstance(r_plain, PassedResult):
-            assert r_plain.details.get("matched_skill_id") == r_ctx.details.get("matched_skill_id")
-        else:
-            assert r_plain.error_code == r_ctx.error_code
-
 
 # ---------------------------------------------------------------------------
 # LLM mode tests (llm_client injected as a mock)
@@ -445,6 +418,7 @@ class TestScopeCheckLLMMode:
     async def test_additional_context_stored_when_set(self, llm_agent_card):
         validator = ScopeCheck(
             agent_card=llm_agent_card,
+            llm_client=AsyncMock(),
             additional_context="Treat 'export' requests as data-analysis.",
         )
         assert validator.additional_context == "Treat 'export' requests as data-analysis."
@@ -466,6 +440,7 @@ class TestScopeCheckLLMMode:
     async def test_additional_context_stripped(self, llm_agent_card):
         validator = ScopeCheck(
             agent_card=llm_agent_card,
+            llm_client=AsyncMock(),
             additional_context="   hello   \n",
         )
         assert validator.additional_context == "hello"
@@ -1058,6 +1033,53 @@ def test_every_fence_tag_in_the_prompt_templates_is_listed():
 
 
 def test_options_after_llm_client_are_keyword_only(simple_agent_card):
-    ScopeCheck(simple_agent_card, None, llm_confidence_threshold=0.5)  # card and client may be positional
+    ScopeCheck(simple_agent_card, None, keyword_match_threshold=0.5)  # card and client may be positional
     with pytest.raises(TypeError):
         ScopeCheck(simple_agent_card, None, 0.5)  # type: ignore[misc]
+
+
+class TestScopeCheckConstructorValidation:
+    """The modes never run together, so options for the unused one are rejected, not ignored."""
+
+    @pytest.mark.parametrize("options", [{"llm_confidence_threshold": 0.8}, {"additional_context": "be strict"}])
+    def test_llm_options_rejected_without_client(self, simple_agent_card, options):
+        with pytest.raises(ValueError, match=next(iter(options))):
+            ScopeCheck(simple_agent_card, **options)
+
+    @pytest.mark.parametrize("options", [{"keyword_match_threshold": 0.8}, {"keyword_ambiguity_threshold": 0.1}])
+    def test_keyword_options_rejected_with_client(self, simple_agent_card, options):
+        with pytest.raises(ValueError, match=next(iter(options))):
+            ScopeCheck(simple_agent_card, AsyncMock(), **options)
+
+    def test_every_misplaced_option_is_named(self, simple_agent_card):
+        with pytest.raises(ValueError) as error:
+            ScopeCheck(simple_agent_card, llm_confidence_threshold=0.5, additional_context="x")
+        assert "llm_confidence_threshold" in str(error.value)
+        assert "additional_context" in str(error.value)
+
+    def test_blank_additional_context_counts_as_unset(self, simple_agent_card):
+        assert ScopeCheck(simple_agent_card, additional_context="  \n").additional_context is None
+
+    def test_matching_options_are_accepted(self, simple_agent_card):
+        ScopeCheck(simple_agent_card, AsyncMock(), llm_confidence_threshold=0.8, additional_context="x")
+        ScopeCheck(simple_agent_card, keyword_match_threshold=0.8, keyword_ambiguity_threshold=0.1)
+
+    def test_defaults_apply_per_mode(self, simple_agent_card):
+        keyword = ScopeCheck(simple_agent_card)
+        assert (keyword.keyword_match_threshold, keyword.keyword_ambiguity_threshold) == (0.25, 0.15)
+        assert ScopeCheck(simple_agent_card, AsyncMock()).llm_confidence_threshold == 0.4
+
+    @pytest.mark.parametrize("value", [-0.1, 1.1, float("nan")])
+    def test_thresholds_must_be_between_zero_and_one(self, simple_agent_card, value):
+        with pytest.raises(ValueError, match="between 0.0 and 1.0"):
+            ScopeCheck(simple_agent_card, keyword_match_threshold=value)
+        with pytest.raises(ValueError, match="between 0.0 and 1.0"):
+            ScopeCheck(simple_agent_card, AsyncMock(), llm_confidence_threshold=value)
+
+    @pytest.mark.parametrize("value", [0.0, 1.0])
+    def test_threshold_bounds_are_inclusive(self, simple_agent_card, value):
+        ScopeCheck(simple_agent_card, keyword_match_threshold=value)
+
+    def test_model_name_instead_of_client_is_rejected(self, simple_agent_card):
+        with pytest.raises(TypeError, match="LLMClient"):
+            ScopeCheck(simple_agent_card, "gpt-4o-mini")  # type: ignore[arg-type]
