@@ -401,19 +401,6 @@ class TestScopeCheckLLMMode:
         assert result.error_code == "INVALID_SKILL_ID"
 
     @pytest.mark.asyncio
-    async def test_llm_fallback_on_error(self, llm_agent_card):
-        """LLM exception falls back to keyword matching gracefully."""
-        mock_llm = AsyncMock()
-        mock_llm.complete = AsyncMock(
-            side_effect=ModelClientError(reason=ModelErrorReason.UNAVAILABLE, message="LLM API error")
-        )
-
-        validator = ScopeCheck(agent_card=llm_agent_card, llm_client=mock_llm)
-
-        result = await validator.validate(ContentView.from_text("What's the weather like?"))
-        assert isinstance(result, (PassedResult, FailedResult))
-
-    @pytest.mark.asyncio
     async def test_llm_called_with_messages_and_schema(self, llm_agent_card):
         mock_llm = AsyncMock()
         mock_llm.complete = AsyncMock(
@@ -1002,37 +989,20 @@ class TestScopeCheckHardening:
         assert result.details["reasoning"] == "SECRET operator guidance"
 
     @pytest.mark.asyncio
-    async def test_model_failure_falls_back_to_keywords_by_default(self, llm_agent_card):
+    @pytest.mark.parametrize("reason", list(ModelErrorReason))
+    async def test_model_failure_always_fails_never_falls_back(self, llm_agent_card, reason):
         mock_llm = AsyncMock()
-        mock_llm.complete.side_effect = ModelClientError(reason=ModelErrorReason.UNAVAILABLE, message="down")
+        mock_llm.complete.side_effect = ModelClientError(reason=reason, message="provider said no")
 
         result = await ScopeCheck(agent_card=llm_agent_card, llm_client=mock_llm).validate(
-            ContentView.from_text("weather forecast")
-        )
-
-        assert isinstance(result, PassedResult)
-        assert "match_score" in result.details
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("reason", [ModelErrorReason.UNAVAILABLE, ModelErrorReason.INVALID_RESPONSE])
-    async def test_fail_closed_rejects_on_model_failure(self, llm_agent_card, reason):
-        mock_llm = AsyncMock()
-        mock_llm.complete.side_effect = ModelClientError(reason=reason, message="boom")
-
-        result = await ScopeCheck(agent_card=llm_agent_card, llm_client=mock_llm, fail_closed=True).validate(
-            ContentView.from_text("weather forecast")  # would pass on keywords
+            ContentView.from_text("weather forecast")  # would pass on keywords alone
         )
 
         assert isinstance(result, FailedResult)
         assert result.error_code == "MODEL_UNAVAILABLE"
-        assert result.details["reason"] == reason.value
-
-    @pytest.mark.asyncio
-    async def test_fail_closed_does_not_affect_keyword_mode(self, simple_agent_card):
-        result = await ScopeCheck(agent_card=simple_agent_card, fail_closed=True).validate(
-            ContentView.from_text("analyze data")
-        )
-        assert isinstance(result, PassedResult)
+        assert result.details == {"reason": reason.value}
+        assert "provider said no" not in result.error_message
+        mock_llm.complete.assert_awaited_once()
 
 
 class TestScopeCheckReviewFixes:

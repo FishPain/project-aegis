@@ -1,7 +1,8 @@
 """ScopeCheck: reject requests outside the skills an A2A agent declares on its Agent Card.
 
-With an ``llm_client`` the model judges the request against the skills. Without one, or if the
-model call fails, a deterministic keyword matcher decides instead.
+With an ``llm_client`` the model judges the request against the skills. Without one, a
+deterministic keyword matcher decides. The two are never mixed: if the model call fails, the check
+fails with ``MODEL_UNAVAILABLE`` rather than quietly switching to the keyword matcher.
 """
 
 from __future__ import annotations
@@ -126,7 +127,6 @@ class ScopeCheck(BaseValidator):
         keyword_match_threshold: float = d.DEFAULT_KEYWORD_MATCH_THRESHOLD,
         keyword_ambiguity_threshold: float = d.DEFAULT_KEYWORD_AMBIGUITY_THRESHOLD,
         additional_context: str | None = None,
-        fail_closed: bool = False,
     ) -> None:
         """Create a ScopeCheck.
 
@@ -134,15 +134,13 @@ class ScopeCheck(BaseValidator):
             agent_card: The A2A ``AgentCard``; its ``skills`` define the scope.
             llm_client: Model client for semantic evaluation. The application builds it (model,
                 credentials, and a low temperature such as 0.1 for consistent verdicts) and closes
-                it. ``None`` uses keyword matching only.
+                it. ``None`` uses keyword matching only. If the model call fails, the check fails
+                with ``MODEL_UNAVAILABLE``; it never falls back to keywords.
             llm_confidence_threshold: Minimum model confidence (0.0-1.0) for a match.
             keyword_match_threshold: Minimum keyword score (0.0-1.0) for a match.
             keyword_ambiguity_threshold: Top two keyword scores closer than this are ambiguous.
             additional_context: Trusted operator guidance added to the LLM prompt. Whitespace-only
                 counts as unset; ignored without an ``llm_client``.
-            fail_closed: If the model call fails, fail with ``MODEL_UNAVAILABLE`` instead of falling
-                back to keyword matching. Use it when a keyword pass is not good enough to let a
-                request through to the agent's tools.
         """
         self.agent_card = agent_card
         self.llm_client = llm_client
@@ -150,7 +148,6 @@ class ScopeCheck(BaseValidator):
         self.keyword_match_threshold = keyword_match_threshold
         self.keyword_ambiguity_threshold = keyword_ambiguity_threshold
         self.additional_context = (additional_context or "").strip() or None
-        self.fail_closed = fail_closed
         self.skills: list[Skill] = list(getattr(agent_card, "skills", None) or [])
 
     async def validate(self, view: ContentView, metadata: GuardMetadata | None = None) -> ValidationResult:
@@ -187,13 +184,11 @@ class ScopeCheck(BaseValidator):
         try:
             result = await client.complete(self._build_messages(content, history), schema=d.RESPONSE_SCHEMA)
         except ModelClientError as error:
-            if self.fail_closed:
-                logger.warning("ScopeCheck: model call failed (%s); failing closed", error.reason)
-                return self._fail(
-                    "The scope check could not be completed.", d.ERROR_MODEL_UNAVAILABLE, reason=error.reason.value
-                )
-            logger.warning("ScopeCheck: model call failed (%s); using keyword matching", error.reason)
-            return self._keyword_validate(content)
+            # Never fall back to keywords: the two can disagree, and the caller must see the outage.
+            logger.warning("ScopeCheck: model call failed (%s): %s", error.reason, error.message)
+            return self._fail(
+                "The scope check could not be completed.", d.ERROR_MODEL_UNAVAILABLE, reason=error.reason.value
+            )
         return self._interpret_llm_result(result)
 
     def _interpret_llm_result(self, result: dict[str, Any]) -> ValidationResult:

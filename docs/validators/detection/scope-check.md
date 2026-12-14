@@ -14,12 +14,15 @@ It has two modes:
   declared skills, any prior conversation, and optional operator guidance. This is what makes
   short replies such as "yes" or "do it" resolvable.
 - **Keyword mode** (no `llm_client`): a deterministic matcher scores the request against each
-  skill's tags, description and examples. It also runs as the fallback when a model call fails
-  with a `ModelClientError`, so an outage degrades to keyword matching instead of failing the
-  request. Check the `details` of a pass: `confidence` is present for an LLM verdict and
-  `match_score` for a keyword one. The keyword matcher is weaker, and a model refusal or an
-  unusable reply can be provoked by the input itself, so set `fail_closed=True` when a keyword pass
-  is not good enough to let a request reach the agent's tools.
+  skill's tags, description and examples. Choose it by leaving `llm_client` out; it is never used
+  as a substitute for a failed model call.
+
+The two modes are never mixed. If the model call fails with a `ModelClientError` (a timeout, a rate
+limit, an outage, a filtered or unusable reply, and so on), `ScopeCheck` fails with
+`MODEL_UNAVAILABLE`. Falling back to keywords could give a different verdict from the model without
+the caller knowing the model was skipped, and would hide the outage. The failure's
+`details["reason"]` is the `ModelErrorReason`, so a caller can retry, alert or fail the request as
+it sees fit.
 
 The model, credentials and **temperature** live on the client, not on `ScopeCheck`. Build the client
 with a low temperature, such as `0.1`, for consistent verdicts. See
@@ -41,10 +44,9 @@ and the request are sent to the model inside fenced blocks marked as data; see
 | `agent_card` | `AgentCard` | required | The A2A Agent Card; its `skills` (`id`, `name`, `description`, `tags`, `examples`, and optional `mcp_tools`) define the scope. |
 | `llm_client` | `LLMClient \| None` | `None` | Model client for semantic evaluation. `None` selects keyword mode only. |
 | `llm_confidence_threshold` | `float` | `0.4` | Minimum model confidence for a match to count (LLM mode). |
-| `keyword_match_threshold` | `float` | `0.25` | Minimum keyword score for a match (keyword mode and fallback). |
+| `keyword_match_threshold` | `float` | `0.25` | Minimum keyword score for a match (keyword mode). |
 | `keyword_ambiguity_threshold` | `float` | `0.15` | Score gap below which the top two keyword matches are ambiguous. |
 | `additional_context` | `str \| None` | `None` | Trusted operator guidance appended to the model prompt. Whitespace-only is treated as unset. Ignored in keyword mode. |
-| `fail_closed` | `bool` | `False` | When the model call fails, fail with `MODEL_UNAVAILABLE` instead of falling back to keyword matching. No effect without an `llm_client`. |
 
 ## Usage
 
@@ -75,7 +77,7 @@ finally:
 | `AMBIGUOUS_REQUEST` | Several skills match equally well; the message asks the user to clarify. |
 | `NO_SKILLS_DEFINED` | The agent card declares no skills. |
 | `INVALID_SKILL_ID` | The model returned a skill id that is not on the card. |
-| `MODEL_UNAVAILABLE` | The model call failed and `fail_closed=True`. `details["reason"]` holds the `ModelErrorReason` value. |
+| `MODEL_UNAVAILABLE` | The model call raised a `ModelClientError`. `details["reason"]` holds the `ModelErrorReason` value. |
 
 ## Result Details
 
@@ -120,8 +122,8 @@ lookalikes such as `<conversation_id>`. Everything else in the text is passed th
 What this does not cover:
 
 - It lowers the risk of prompt injection but cannot remove it: the model still reads the untrusted
-  text, so treat an LLM pass as a strong signal, not a guarantee. Use `fail_closed=True` and keep
-  other validators in front of your agent's tools.
+  text, so treat an LLM pass as a strong signal, not a guarantee. Keep other validators in front of
+  your agent's tools.
 - Only the request and the history are escaped. The agent card's skills and `additional_context`
   come from you and are inserted as written.
 - Keyword mode has no prompt, so none of this applies there.
