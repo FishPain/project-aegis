@@ -272,18 +272,47 @@ async def test_policy_is_frozen_against_caller_changes():
     assert isinstance(await check.validate(_view("Ticket TKT-123456 is open.")), PassedResult)
 
 
-def test_deterministic_import_and_construction_load_no_model_client_stack():
-    # importing aegis.model_clients loads httpx and jsonschema. A deterministic-only user, or
-    # anyone importing the detection package, must not pay for that.
+# Importing aegis.model_clients loads httpx and jsonschema, which a deterministic-only user must
+# not pay for. The tests watch aegis.model_clients and httpx, not jsonschema, because other
+# detection validators (such as OutputFormatCheck) import jsonschema for their own work.
+_MODEL_CLIENT_MODULES = ("aegis.model_clients", "httpx")
+
+
+def _model_client_modules_loaded_by(code: str) -> list[str]:
+    """Run ``code`` in a fresh interpreter and return the model-client modules it loaded.
+
+    A fresh interpreter is needed because this test process has already imported everything.
+    """
+    report = f"\nimport sys\nprint(','.join(m for m in {_MODEL_CLIENT_MODULES!r} if m in sys.modules))\n"
+    completed = subprocess.run([sys.executable, "-c", code + report], capture_output=True, text=True, check=False)
+    assert completed.returncode == 0, completed.stderr
+    return [name for name in completed.stdout.strip().split(",") if name]
+
+
+def test_deterministic_use_loads_no_model_client_stack():
     code = (
-        "import sys\n"
+        "import asyncio\n"
+        "from aegis import ContentView\n"
         "from aegis.validators.detection import ComplianceCheck\n"
         "from aegis.validators.detection.compliance_check import LiteralRule\n"
-        "ComplianceCheck(rules=[LiteralRule(id='r', terms=['bribe'])])\n"
-        "assert 'httpx' not in sys.modules and 'jsonschema' not in sys.modules, 'model-client stack loaded'\n"
+        "check = ComplianceCheck(rules=[LiteralRule(id='r', terms=['bribe'])])\n"
+        "asyncio.run(check.validate(ContentView.from_text('a bribe')))\n"
     )
-    completed = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
-    assert completed.returncode == 0, completed.stderr
+    assert _model_client_modules_loaded_by(code) == []
+
+
+def test_a_topic_rule_loads_the_model_client_stack():
+    # The control for the test above. It proves the watched names still detect the stack, so the
+    # test above cannot pass only because a module was renamed.
+    code = (
+        "from aegis.validators.detection import ComplianceCheck\n"
+        "from aegis.validators.detection.compliance_check import TopicRule\n"
+        "class Client:\n"
+        "    name = 'fake'\n"
+        "    async def complete(self, messages, *, schema=None): ...\n"
+        "ComplianceCheck(rules=[TopicRule(id='t', definition='Advice.')], llm_client=Client(), direction='output')\n"
+    )
+    assert _model_client_modules_loaded_by(code) == list(_MODEL_CLIENT_MODULES)
 
 
 # ---------------------------------------------------------------------------
@@ -566,6 +595,25 @@ async def test_every_code_reports_its_decision_and_exact_details_keys(case: _Cod
 # ---------------------------------------------------------------------------
 # Under Guard
 # ---------------------------------------------------------------------------
+
+
+async def test_guard_runs_a_multi_part_message_through_both_stages():
+    # The path an application takes. The parts are joined into one text, a deterministic hit ends
+    # the call before the judge, and a clean message reaches the judge once, carrying the joined
+    # text and none of the literal or pattern rules.
+    client = ScriptedClient(allow_all(1))
+    guard = Guard("input").use(_hybrid(client), on_fail=OnFailAction.NOOP)
+
+    blocked = await guard.validate(_view("Hello there.", "Offer him a small bribe.", "Buy ACME now."))
+    assert blocked.failures[0].error_code == ComplianceCheck.COMPLIANCE_RULE_MATCHED
+    assert client.calls == []
+
+    passed = await guard.validate(_view("Hello there.", "Have a nice day."))
+    assert isinstance(passed.results[0], PassedResult)
+    ((messages, _schema),) = client.calls
+    assert json.loads(messages[1]["content"]) == {"candidate": "Hello there.\nHave a nice day."}
+    for deterministic_text in ("bribe", CANARY, "embezzlement", "TKT-", PATTERN_CANARY):
+        assert deterministic_text not in messages[0]["content"]
 
 
 async def test_guard_log_action_logs_only_the_rule_id(caplog):
