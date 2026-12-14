@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -61,35 +61,46 @@ def _skill_list(skill: Skill, attribute: str) -> list[str]:
     return list(getattr(skill, attribute, None) or [])
 
 
-def _tag_score(content: str, tags: Iterable[str]) -> float:
-    # Whole words only, so the tag "data" does not match "database".
-    matches = sum(1 for tag in tags if re.search(rf"\b{re.escape(tag.lower())}\b", content))
-    return min(matches * d.TAG_SCORE_PER_MATCH, d.TAG_SCORE_CAP)
+@dataclass(frozen=True)
+class _KeywordProfile:
+    """What the keyword matcher compares a request against, prepared once from a skill."""
 
+    skill: Skill
+    tag_patterns: tuple[re.Pattern[str], ...]
+    description_words: frozenset[str]
+    example_words: tuple[frozenset[str], ...]
 
-def _description_score(content_words: set[str], description: str) -> float:
-    shared = (set(description.lower().split()) & content_words) - d.STOP_WORDS
-    return min(len(shared) * d.DESCRIPTION_SCORE_PER_WORD, d.DESCRIPTION_SCORE_CAP)
+    @classmethod
+    def build(cls, skill: Skill, normalize: Callable[[str], str]) -> _KeywordProfile:
+        """Fold the skill's text with ``normalize`` so it is compared the same way as the request."""
 
+        def words(text: str) -> frozenset[str]:
+            return frozenset(normalize(text).lower().split()) - d.STOP_WORDS
 
-def _example_score(content_words: set[str], examples: Iterable[str]) -> float:
-    # Only the first example with enough overlap counts.
-    for example in examples:
-        shared = (set(example.lower().split()) & content_words) - d.STOP_WORDS
-        if len(shared) >= d.EXAMPLE_MIN_OVERLAP:
-            return min(len(shared) * d.EXAMPLE_SCORE_PER_WORD, d.EXAMPLE_SCORE_CAP)
-    return 0.0
+        # Whole words only, so the tag "data" does not match "database".
+        tags = (normalize(tag).lower() for tag in _skill_list(skill, "tags"))
+        return cls(
+            skill=skill,
+            tag_patterns=tuple(re.compile(rf"\b{re.escape(tag)}\b") for tag in tags),
+            description_words=words(getattr(skill, "description", None) or ""),
+            example_words=tuple(words(example) for example in _skill_list(skill, "examples")),
+        )
 
-
-def _skill_match_score(content: str, skill: Skill, normalize: Callable[[str], str]) -> float:
-    """Score ``content`` against ``skill``. The skill's text goes through ``normalize`` so both sides fold alike."""
-    content = content.lower()
-    words = set(content.split())
-    tags = [normalize(tag) for tag in _skill_list(skill, "tags")]
-    description = normalize(getattr(skill, "description", None) or "")
-    examples = [normalize(example) for example in _skill_list(skill, "examples")]
-    score = _tag_score(content, tags) + _description_score(words, description) + _example_score(words, examples)
-    return min(score, d.MAX_SCORE)
+    def score(self, content: str) -> float:
+        """Score ``content``, already lowercased, against the skill."""
+        content_words = set(content.split())
+        tag_matches = sum(1 for pattern in self.tag_patterns if pattern.search(content))
+        score = min(tag_matches * d.TAG_SCORE_PER_MATCH, d.TAG_SCORE_CAP)
+        score += min(
+            len(self.description_words & content_words) * d.DESCRIPTION_SCORE_PER_WORD, d.DESCRIPTION_SCORE_CAP
+        )
+        # Only the first example with enough overlap counts.
+        for example in self.example_words:
+            shared = len(example & content_words)
+            if shared >= d.EXAMPLE_MIN_OVERLAP:
+                score += min(shared * d.EXAMPLE_SCORE_PER_WORD, d.EXAMPLE_SCORE_CAP)
+                break
+        return min(score, d.MAX_SCORE)
 
 
 def _unit_interval(name: str, value: float | None, default: float) -> float:
@@ -220,6 +231,9 @@ class ScopeCheck(BaseValidator):
         # request as written. The other folds (NFKC, format characters, whitespace) are script-safe.
         self._norm_config = NormalizationConfig.for_validators(case_sensitive=True) if normalize else None
         self.skills: list[Skill] = list(getattr(agent_card, "skills", None) or [])
+        self._keyword_profiles = (
+            [_KeywordProfile.build(skill, self._normalize_text) for skill in self.skills] if llm_client is None else []
+        )
 
     async def validate(self, view: ContentView, metadata: GuardMetadata | None = None) -> ValidationResult:
         """Check the request against the agent's skills.
@@ -314,9 +328,8 @@ class ScopeCheck(BaseValidator):
         )
 
     def _keyword_validate(self, content: str) -> ValidationResult:
-        scored = (
-            _ScoredSkill(skill, _skill_match_score(content, skill, self._normalize_text)) for skill in self.skills
-        )
+        content = content.lower()
+        scored = (_ScoredSkill(profile.skill, profile.score(content)) for profile in self._keyword_profiles)
         ranked = sorted((entry for entry in scored if entry.score > 0), key=lambda entry: entry.score, reverse=True)
         best_score = ranked[0].score if ranked else 0.0
 

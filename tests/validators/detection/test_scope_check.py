@@ -1139,6 +1139,25 @@ class TestScopeCheckNormalize:
         assert result.details["match_score"] == pytest.approx(0.25 + 0.24)  # one tag + two description words
 
     @pytest.mark.asyncio
+    async def test_skill_text_is_normalized_once_at_construction(self, monkeypatch):
+        from aegis.validators.detection.scope_check import _scope_check
+
+        card = self._card(tags=["sales", "data"], description="quarterly report", examples=["show sales", "list data"])
+        calls = []
+        real = _scope_check.apply_normalization
+        monkeypatch.setattr(
+            _scope_check, "apply_normalization", lambda text, config: calls.append(text) or real(text, config)
+        )
+
+        validator = ScopeCheck(card, normalize=True)
+        assert calls == ["sales", "data", "quarterly report", "show sales", "list data"]
+        calls.clear()
+
+        for _ in range(3):
+            await validator.validate(ContentView.from_text("sales report"))
+        assert calls == ["sales report"] * 3  # only the request is normalized per call
+
+    @pytest.mark.asyncio
     async def test_plain_text_is_unaffected(self, simple_agent_card):
         text = ContentView.from_text("Please analyze sales data")
         off = await ScopeCheck(simple_agent_card).validate(text)
