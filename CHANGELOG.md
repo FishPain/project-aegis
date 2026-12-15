@@ -90,6 +90,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   OpenAI-compatible client works with a plain `pip install sap-aegis`.
 - **`jsonschema` floor raised to `>=4.18`** for the `referencing`-based registry, so
   structured-output validation resolves references in memory and never fetches a remote `$ref`.
+- **`opentelemetry-api` and `opentelemetry-sdk` floors raised to `>=1.45.2`**, the first release that
+  fixes the `traceparent` and `tracestate` parsing advisories. Installs that pin an older
+  OpenTelemetry will need to upgrade it.
 
 ## [1.0.0] - 2026-10-27
 
