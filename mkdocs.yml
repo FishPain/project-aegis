@@ -98,6 +98,7 @@ nav:
       - Length Validator: validators/detection/length-validator.md
       - Output Format Check: validators/detection/output-format-check.md
       - Prompt Leakage Check: validators/detection/prompt-leakage-check.md
+      - Scope Check: validators/detection/scope-check.md
       - Size Validator: validators/detection/size-validator.md
       - Content Filter: validators/detection/content-filter.md
       - Compliance Check: validators/detection/compliance-check.md
