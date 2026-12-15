@@ -42,6 +42,13 @@ class NormalizationConfig:
             opt-in only.
         casefold: Apply :meth:`str.casefold` (not ``lower``) for locale-independent, multilingual
             case-insensitive matching (``ß`` matches ``SS``).
+        fold_obfuscation: Join spaced-out letters and map look-alike digits and symbols to
+            letters (``br1b3`` and ``b.r.i.b.e`` both become ``bribe``). Only tokens that hold
+            at least one letter are mapped, so plain numbers such as ``2024`` stay unchanged.
+            Meant for matching a configured term list, where both the term and the text are
+            folded. Off in every preset because mixed tokens carry meaning in ordinary text:
+            under the engine it would rewrite ``mp3`` for every validator in the guard. The
+            canonical letters are lowercase, so pair it with ``casefold``.
     """
 
     unicode_form: Literal["NFC", "NFKC"] | None = "NFKC"
@@ -50,6 +57,7 @@ class NormalizationConfig:
     collapse_whitespace: bool = False
     map_homoglyphs: bool = False
     casefold: bool = False
+    fold_obfuscation: bool = False
 
     @classmethod
     def for_engine(cls) -> NormalizationConfig:

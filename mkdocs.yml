@@ -101,6 +101,7 @@ nav:
       - Scope Check: validators/detection/scope-check.md
       - Size Validator: validators/detection/size-validator.md
       - Content Filter: validators/detection/content-filter.md
+      - Compliance Check: validators/detection/compliance-check.md
       - Formula Injection Detector: validators/detection/formula-injection-detector.md
       - SQL Injection Detector: validators/detection/sql-injection-detector.md
       - XSS Detector: validators/detection/xss-detector.md
