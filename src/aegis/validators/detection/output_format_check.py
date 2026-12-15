@@ -1,0 +1,262 @@
+"""Validate that agent output is well-formed JSON and conforms to a JSON Schema.
+
+This module is the living specification for :class:`OutputFormatCheck`. The short version:
+
+An LLM agent asked to return structured output (JSON matching a shape) does not always comply —
+it may emit prose, truncated JSON, a wrong type, or a missing field. This validator inspects the
+agent's output *deterministically* and rejects anything that is not parseable JSON or does not
+conform to a configured JSON Schema (draft 2020-12). It is the structural counterpart to a
+semantic judge: it checks *shape*, not *meaning*.
+
+What it deliberately is **not**: a semantic or acceptance-criteria judge. It does not call an LLM,
+score "quality", or reason about whether the content is *correct* — only whether it is the right
+*structure*. Judging meaning against free-text criteria is a separate concern (and would need an
+LLM); this validator stays fast, deterministic, and dependency-light.
+
+The ``FailedResult`` it returns is designed to be fed back to the agent as an **observation to
+retry against**: it names the failing field path and the schema rule that was broken (for example
+``age: expected type 'number'``) so a model can correct its next attempt — but it never echoes the
+offending instance *value*, so a secret or personal datum stored in a value is not re-leaked into
+logs, results, or the retry prompt. Object **keys**, however, can appear in a path: under a schema
+that accepts arbitrary keys (``additionalProperties`` / ``patternProperties``) the agent chooses the
+key names, so a sensitive key — not value — may surface in the reported path. Keeping the key is a
+deliberate trade-off: masking it would make the retry observation useless when every entry shares a
+schema, as the agent could not tell which entry to fix.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any, Final
+
+from jsonschema import Draft202012Validator
+from jsonschema.exceptions import SchemaError
+
+from aegis.metadata import GuardMetadata
+from aegis.validators.base import (
+    BaseValidator,
+    ContentView,
+    FailedResult,
+    PassedResult,
+    ValidationResult,
+)
+
+
+def _reject_non_finite(constant: str) -> Any:
+    """``json.loads(parse_constant=...)`` hook: reject the non-finite JSON constants.
+
+    json's parser calls this for the bare tokens ``NaN``, ``Infinity`` and ``-Infinity`` — none of
+    which are valid JSON. Raising here turns them into an ``INVALID_JSON`` failure instead of
+    silently parsing to a Python ``float``.
+    """
+    raise ValueError(f"non-finite number {constant!r} is not allowed")
+
+
+class OutputFormatCheck(BaseValidator):
+    """Rejects agent output that is not valid JSON or does not conform to a JSON Schema.
+
+    A deterministic, text-only, **detect-only** output validator. It runs under ``Guard`` and
+    performs structural checks on an agent's candidate output, in this order:
+
+    1. **JSON parse** — the output must be syntactically valid JSON. Always runs; this is the
+       baseline check, so bare ``OutputFormatCheck()`` is a valid "JSON only" configuration.
+    2. **Schema conformance** — when a ``json_schema`` is set, the parsed value must also satisfy it
+       (types, required properties, nesting, and every other JSON Schema draft 2020-12 keyword).
+
+    It is **not** a semantic judge: it does not call an LLM, score quality, or reason about whether
+    the content is *correct* — only whether it has the right *structure*. Acceptance-criteria and
+    "does this answer the question" checks are a separate, LLM-backed concern and are out of scope
+    here by design.
+
+    On a violation it returns a ``FailedResult`` whose ``error_message`` and ``details`` are built
+    to serve as a **retry observation for the agent**: they name the failing JSON pointer path and
+    the schema rule that was broken (e.g. ``age: expected type 'number'``) so a model can fix its
+    next attempt. They never include the offending instance *value*, so a secret or personal datum
+    stored in a value is not re-leaked into logs, results, or the retry prompt. Object *keys* can
+    appear in a path, though: under an ``additionalProperties`` / ``patternProperties`` schema the
+    agent chooses the key names, so a sensitive key may surface in the reported path (keys are kept
+    deliberately — masking them would leave the agent unable to tell which entry to fix).
+
+    Example:
+        ```python
+        from aegis import Guard
+
+        schema = {
+            "type": "object",
+            "properties": {"name": {"type": "string"}, "age": {"type": "number"}},
+            "required": ["name", "age"],
+        }
+        guard = Guard("output").use(OutputFormatCheck(json_schema=schema))
+        result = await guard.validate('{"name": "Ada"}')
+        result.failures[0].error_code  # "SCHEMA_VIOLATION"
+        ```
+    """
+
+    # Error codes are a released contract: defined once here as the single source of truth shared
+    # by validate(), the tests, and the doc page, and never renamed or repurposed.
+    INVALID_JSON: Final = "INVALID_JSON"
+    SCHEMA_VIOLATION: Final = "SCHEMA_VIOLATION"
+
+    # The maximum number of individual schema violations to name in the failure. A single bad output
+    # can produce dozens of errors; a handful is enough for an agent to course-correct without an
+    # unbounded observation. The total count is always reported in details["violation_count"].
+    _MAX_REPORTED_VIOLATIONS: Final = 5
+
+    def __init__(
+        self,
+        *,
+        json_schema: dict[str, Any] | None = None,
+    ) -> None:
+        """Configure the structural checks.
+
+        The output is **always** required to be valid JSON — that is the baseline check and needs no
+        flag. Passing a ``json_schema`` adds a second check: the parsed output must also conform to
+        that schema. With no schema, the validator still does something useful (it rejects anything
+        that is not parseable JSON), so bare ``OutputFormatCheck()`` is a valid "JSON only" config.
+
+        A ``json_schema`` is validated once here against its own meta-schema. A malformed schema is a
+        *developer* configuration error, not an *agent* output error, so it is rejected at
+        construction with a clear ``ValueError`` instead of surfacing later as a spurious output
+        failure.
+
+        Args:
+            json_schema: A JSON Schema (draft 2020-12) the output must conform to, in addition to
+                being valid JSON. ``None`` (the default) checks only that the output is valid JSON.
+                The root may be any JSON type the schema allows — object, array, or scalar.
+
+        Raises:
+            ValueError: If ``json_schema`` is not a valid JSON Schema (draft 2020-12).
+        """
+        if json_schema is not None:
+            try:
+                Draft202012Validator.check_schema(json_schema)
+            except SchemaError as err:
+                raise ValueError(f"json_schema is not a valid JSON Schema (draft 2020-12): {err.message}") from err
+
+        # Build the schema validator once; it is reused across every validate() call.
+        self._validator = Draft202012Validator(json_schema) if json_schema is not None else None
+
+    async def validate(
+        self,
+        view: ContentView,
+        metadata: GuardMetadata | None = None,
+    ) -> ValidationResult:
+        """Inspect the candidate output and report whether it is structurally well-formed.
+
+        Scans ``view.render()`` — the whole candidate joined into one string — then applies the
+        checks in order: JSON parse first (always), then schema conformance (when a schema is set).
+        Empty or whitespace-only output cannot be valid JSON, so it fails the parse check like any
+        other malformed input (there is no implicit "empty passes" exemption).
+
+        Args:
+            view: The candidate output as a :class:`ContentView`. Never ``None``; may be empty.
+            metadata: Surrounding agent context. Unused — this validator inspects only the output.
+
+        Returns:
+            ``PassedResult`` with ``details = {"checks_performed": [...]}`` when every configured
+            check passed, or a ``FailedResult`` carrying a stable ``error_code`` and a retry-safe
+            ``details`` mapping (field paths and violated rules, never the offending values).
+        """
+        raw_output = view.render()
+
+        try:
+            # Reject NaN/Infinity
+            parsed = json.loads(raw_output, parse_constant=_reject_non_finite)
+        except json.JSONDecodeError as err:
+            return FailedResult(
+                error_code=self.INVALID_JSON,
+                error_message=f"Output is not valid JSON: {err.msg} (line {err.lineno}, column {err.colno}).",
+                details={"reason": err.msg, "line": err.lineno, "column": err.colno},
+            )
+        except ValueError as err:
+            # Drops the 4300 literal case.
+            return FailedResult(
+                error_code=self.INVALID_JSON,
+                error_message=f"Output is not valid JSON: {err}.",
+                details={"reason": str(err)},
+            )
+        except RecursionError:
+            # Prevent deep recursion from heavily nested json
+            return FailedResult(
+                error_code=self.INVALID_JSON,
+                error_message="Output is not valid JSON: nesting too deep.",
+                details={"reason": "nesting too deep"},
+            )
+
+        if self._validator is not None:
+            violation = self._check_conformance(parsed)
+            if violation is not None:
+                return violation
+
+        # json_parse always runs; json_schema only when a schema was configured.
+        checks_performed = ["json_parse"]
+        if self._validator is not None:
+            checks_performed.append("json_schema")
+        return PassedResult(details={"checks_performed": checks_performed})
+
+    def _check_conformance(self, parsed: Any) -> FailedResult | None:
+        """Check the parsed output *against* the schema; return a ``FailedResult`` or ``None``.
+
+        Note this checks the output's conformance to the schema, not the schema's own validity —
+        the schema is validated once at construction (``check_schema``). Returns ``None`` when the
+        output conforms.
+
+        Each reported violation names the failing JSON pointer path and the broken schema rule
+        (``validator`` keyword and its expected ``value``) — enough for an agent to correct its next
+        attempt — but deliberately omits the offending instance value (``jsonschema``'s own
+        ``error.message`` embeds that value, so it is never used). Only the first
+        ``_MAX_REPORTED_VIOLATIONS`` are listed; the full count is in ``violation_count``.
+        """
+        if self._validator is None:
+            raise AssertionError("_check_conformance called with no schema configured")
+
+        # Sort errors by string to ensure the order of output is stable
+        errors = sorted(self._validator.iter_errors(parsed), key=lambda e: [str(p) for p in e.absolute_path])
+        if not errors:
+            return None
+
+        violations = []
+        for error in errors[: self._MAX_REPORTED_VIOLATIONS]:
+            # A JSON Pointer-style path to the offending node; "(root)" when the whole value is at
+            # fault (e.g. a top-level type mismatch or a missing required property).
+            path = "/".join(str(part) for part in error.absolute_path) or "(root)"
+            violation: dict[str, Any] = {
+                "path": path,
+                "rule": error.validator,
+                "expected": error.validator_value,
+            }
+            if error.validator == "required":
+                # Name exactly which required properties are missing, so the retry observation is
+                # actionable instead of just "something required is absent".
+                instance = error.instance
+                if isinstance(instance, dict) and isinstance(error.validator_value, list):
+                    violation["missing"] = [key for key in error.validator_value if key not in instance]
+            violations.append(violation)
+
+        summary = "; ".join(self._describe(v) for v in violations)
+        return FailedResult(
+            error_code=self.SCHEMA_VIOLATION,
+            error_message=f"Output does not conform to the schema: {summary}.",
+            details={"violations": violations, "violation_count": len(errors)},
+        )
+
+    @staticmethod
+    def _describe(violation: dict[str, Any]) -> str:
+        """Render one violation as a short, value-free phrase for the error message.
+
+        Keeps the two most common rules (``type`` and ``required``) readable, and falls back to a
+        generic ``path: failed <rule>`` for every other keyword so the message never leaks the
+        instance value and never crashes on an unfamiliar rule.
+        """
+        path, rule, expected = violation["path"], violation["rule"], violation["expected"]
+        if rule == "type":
+            return f"{path}: expected type {expected!r}"
+        if rule == "required":
+            # Name the missing properties when known (see _check_conformance); fall back to the generic
+            # phrase if they could not be computed.
+            missing = violation.get("missing")
+            if missing:
+                names = ", ".join(repr(name) for name in missing)
+                return f"{path}: missing required property {names}"
+            return f"{path}: missing required property"
+        return f"{path}: failed {rule!r} constraint"
