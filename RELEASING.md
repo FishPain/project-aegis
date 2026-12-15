@@ -50,12 +50,12 @@ Aegis follows [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PATCH`); 
 3. Make sure the lockfile is current (`uv lock`), then commit and push the branch.
 4. Run the workflow: **Actions → Build & Release → Run workflow**, selecting your `release/*` branch. Pick a version **bump** (`patch` / `minor` / `major`) or type an explicit **version** (e.g. `1.4.0`). The `version` input wins if both are set.
 
-The workflow then bumps the version in `pyproject.toml`/`uv.lock`, verifies the changelog section exists, builds and checks the sdist/wheel, publishes to PyPI, creates the GitHub Release with auto-generated notes, deploys the versioned docs, and pushes the version-bump commit and `vX.Y.Z` tag back to the release branch.
+The workflow then bumps the version in `pyproject.toml`/`uv.lock`, verifies the changelog section exists, builds and checks the sdist/wheel, publishes to PyPI, creates the GitHub Release with auto-generated notes, deploys the versioned docs, commits the version bump to the release branch through the GitHub API, so the commit is signed and shows as verified and the branch can be merged back to `main`, and creates the `vX.Y.Z` tag.
 
 Notes:
 
 - Patching an older `release/*` branch (a backport) publishes its docs without stealing the `latest` alias from a newer stable release.
-- Reruns are safe: PyPI publish uses `skip-existing`, and the tag/branch push is atomic.
+- Reruns are safe: PyPI publish uses `skip-existing`, and the bump commit is rejected if the branch moved during the run.
 
 ## Verifying release provenance
 

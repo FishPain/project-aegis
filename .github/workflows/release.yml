@@ -4,7 +4,7 @@ name: Build & Release
 #   1. Pick a bump (patch / minor / major) or type an explicit version
 #   2. Workflow bumps the version in pyproject.toml (and uv.lock)
 #   3. Builds, publishes to PyPI, creates the GitHub release and docs
-#   4. Pushes the version-bump commit and tag back to the release branch
+#   4. Commits the version bump to the release branch through the API (so GitHub signs it) and tags it
 
 on:
   workflow_dispatch:
@@ -135,16 +135,6 @@ jobs:
           print(f"prerelease={new.is_prerelease} latest={is_latest} prev={prev}")
           PY
 
-      - name: Commit version bump and tag locally
-        env:
-          OLD: ${{ steps.version.outputs.old }}
-          NEW: ${{ steps.version.outputs.version }}
-          TAG: ${{ steps.version.outputs.tag }}
-        run: |
-          git add pyproject.toml uv.lock
-          git commit -m "chore(release): bump version $OLD -> $NEW"
-          git tag -a "$TAG" -m "Release $TAG"
-
       - name: Build sdist and wheel
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -188,13 +178,44 @@ jobs:
         with:
           skip-existing: true # makes reruns safe
 
-      - name: Push version bump and tag to release branch
+      # A commit made through the API is signed by GitHub and shows as verified, so the release branch
+      # can be merged back to main, which requires signed commits. A plain `git commit` here would
+      # not be signed. expectedHeadOid makes the call fail, rather than overwrite, if the branch moved.
+      - name: Commit version bump and tag through the API
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BRANCH: ${{ github.ref_name }}
+          STARTED_AT: ${{ github.sha }}
+          OLD: ${{ steps.version.outputs.old }}
+          NEW: ${{ steps.version.outputs.version }}
           TAG: ${{ steps.version.outputs.tag }}
         run: |
-          # Atomic: either both the commit and the tag land, or neither does.
-          git push --atomic origin "HEAD:refs/heads/$BRANCH" "refs/tags/$TAG"
+          set -euo pipefail
+          base64 -w0 pyproject.toml > pyproject.b64
+          base64 -w0 uv.lock > uv.lock.b64
+          oid=$(jq -n \
+            --arg repo "$GITHUB_REPOSITORY" --arg branch "$BRANCH" --arg head "$STARTED_AT" \
+            --arg headline "chore(release): bump version $OLD -> $NEW" \
+            --rawfile pyproject pyproject.b64 --rawfile lock uv.lock.b64 \
+            '{query: "mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid } } }",
+              variables: {input: {
+                branch: {repositoryNameWithOwner: $repo, branchName: $branch},
+                expectedHeadOid: $head,
+                message: {headline: $headline},
+                fileChanges: {additions: [
+                  {path: "pyproject.toml", contents: $pyproject},
+                  {path: "uv.lock", contents: $lock}]}}}}' \
+            | gh api graphql --input - --jq '.data.createCommitOnBranch.commit.oid')
+          echo "Bump commit on $BRANCH: $oid"
+
+          # The commit and the tag are two calls, so a failure here leaves the commit without its tag.
+          if ! tag_object=$(gh api "repos/$GITHUB_REPOSITORY/git/tags" \
+                -f tag="$TAG" -f message="Release $TAG" -f object="$oid" -f type=commit --jq .sha) \
+              || ! gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$tag_object"; then
+            echo "::error::Commit $oid is on $BRANCH but tag $TAG was not created. Create it with:" \
+                 "gh api repos/$GITHUB_REPOSITORY/git/refs -f ref=refs/tags/$TAG -f sha=$oid"
+            exit 1
+          fi
 
       - name: Create GitHub Release
         env:
