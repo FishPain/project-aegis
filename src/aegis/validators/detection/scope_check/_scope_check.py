@@ -11,14 +11,16 @@ import logging
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from aegis._normalize import NormalizationConfig
 from aegis._normalize import normalize as apply_normalization
 from aegis.metadata import ConversationMessage, GuardMetadata
-from aegis.model_clients import LLMClient, Message, ModelClientError
 from aegis.validators.base import BaseValidator, ContentView, FailedResult, PassedResult, ValidationResult
 from aegis.validators.detection.scope_check import _defaults as d
+
+if TYPE_CHECKING:
+    from aegis.model_clients import LLMClient, Message
 
 logger = logging.getLogger(__name__)
 
@@ -270,6 +272,9 @@ class ScopeCheck(BaseValidator):
     async def _llm_validate(
         self, client: LLMClient, content: str, history: Sequence[ConversationMessage]
     ) -> ValidationResult:
+        # Deferred: aegis.model_clients loads httpx and jsonschema, which keyword mode never needs.
+        from aegis.model_clients import ModelClientError
+
         try:
             result = await client.complete(self._build_messages(content, history), schema=d.RESPONSE_SCHEMA)
         except ModelClientError as error:

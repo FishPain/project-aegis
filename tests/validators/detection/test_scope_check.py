@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+import subprocess
+import sys
 from unittest.mock import AsyncMock
 
 import pytest
@@ -1190,3 +1192,42 @@ class TestScopeCheckNormalize:
 
     def test_llm_mode_accepts_the_default(self, simple_agent_card):
         ScopeCheck(simple_agent_card, AsyncMock(), normalize=False)
+
+
+# aegis.model_clients loads httpx, which keyword matching never needs.
+_MODEL_CLIENT_MODULES = ("aegis.model_clients", "httpx")
+
+
+def _model_client_modules_loaded_by(code: str) -> list[str]:
+    """Run ``code`` in a fresh interpreter (this process has imported everything) and list what it loaded."""
+    report = f"\nimport sys\nprint(','.join(m for m in {_MODEL_CLIENT_MODULES!r} if m in sys.modules))\n"
+    done = subprocess.run([sys.executable, "-c", code + report], capture_output=True, text=True, check=False)
+    assert done.returncode == 0, done.stderr
+    return [name for name in done.stdout.strip().split(",") if name]
+
+
+_CARD = (
+    "SimpleNamespace(skills=[SimpleNamespace("
+    "id='s', name='Sales', description='', tags=['sales'], examples=[], mcp_tools=[])])"
+)
+_PRELUDE = (
+    "import asyncio\nfrom types import SimpleNamespace\nfrom aegis import ContentView\n"
+    "from aegis.validators.detection import ScopeCheck\n"
+)
+
+
+def test_keyword_mode_loads_no_model_client_stack():
+    code = _PRELUDE + f"asyncio.run(ScopeCheck({_CARD}).validate(ContentView.from_text('show sales')))\n"
+    assert _model_client_modules_loaded_by(code) == []
+
+
+def test_llm_mode_loads_the_model_client_stack_on_first_call():
+    # The control for the test above: it proves the watched names still detect the stack.
+    code = (
+        _PRELUDE
+        + "class Client:\n    async def complete(self, messages, *, schema=None):\n"
+        + "        return {'matches': True, 'matched_skill_id': 's', 'confidence': 0.9, 'reasoning': 'r', "
+        + "'ambiguous_skills': []}\n"
+        + f"asyncio.run(ScopeCheck({_CARD}, Client()).validate(ContentView.from_text('show sales')))\n"
+    )
+    assert _model_client_modules_loaded_by(code) == list(_MODEL_CLIENT_MODULES)
