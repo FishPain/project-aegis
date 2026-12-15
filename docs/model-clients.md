@@ -3,8 +3,8 @@
 This page is for wiring an `aegis` validator to an external model. It explains the
 `LLMClient` seam, the two clients that ship today, and how model failures are reported.
 
-Every built-in validator today is deterministic: plain Python, no network. A future
-validator may instead want a model's judgement (for example a scope or compliance check).
+Most built-in validators are deterministic: plain Python, no network. A validator may instead
+want a model's judgement (for example `ScopeCheck`, or a future compliance check).
 Rather than let each such validator reach a provider directly, `aegis` puts a small seam in
 between: the validator depends only on the `LLMClient` protocol, and your application builds
 a concrete client and injects it. Provider SDKs, API keys, and wire formats stay out of
