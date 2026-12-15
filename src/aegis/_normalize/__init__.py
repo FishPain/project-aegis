@@ -33,6 +33,7 @@ import unicodedata
 
 from aegis._normalize._config import NormalizationConfig
 from aegis._normalize._homoglyphs import HOMOGLYPH_MAP
+from aegis._normalize._obfuscation import fold_obfuscation
 
 __all__ = ["NormalizationConfig", "normalize", "normalize_for_guard"]
 
@@ -65,6 +66,8 @@ def normalize(text: str | None, config: NormalizationConfig) -> str:
     4. Collapse whitespace runs to a single space and strip the ends.
     5. Map Cyrillic / Greek / Cherokee homoglyphs to ASCII look-alikes.
     6. Case-fold (``str.casefold``).
+    7. Fold obfuscation: join spaced-out letters, then map look-alike digits and symbols to
+       letters in tokens that hold a letter (see :mod:`aegis._normalize._obfuscation`).
 
     Pure-ASCII text skips the two character-removal passes (steps 1 and 3): variation selectors and
     format characters are never ASCII, so those passes are guaranteed no-ops and a single
@@ -118,9 +121,14 @@ def normalize(text: str | None, config: NormalizationConfig) -> str:
     if config.map_homoglyphs:
         text = text.translate(HOMOGLYPH_MAP)
 
-    # Step 6: case-fold last, so it operates on the already-folded ASCII form.
+    # Step 6: case-fold, so it operates on the already-folded ASCII form.
     if config.casefold:
         text = text.casefold()
+
+    # Step 7: obfuscation folding runs after case-folding because its canonical letters are
+    # lowercase. Run earlier, an uppercase look-alike such as "L" would escape the map.
+    if config.fold_obfuscation:
+        text = fold_obfuscation(text)
 
     return text
 

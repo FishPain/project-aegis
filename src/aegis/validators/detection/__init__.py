@@ -26,6 +26,7 @@ Example
             return PassedResult()
 """
 
+from aegis.validators.detection.compliance_check import ComplianceCheck
 from aegis.validators.detection.content_filter import ContentFilter
 from aegis.validators.detection.formula_injection_detector import FormulaInjectionDetector
 from aegis.validators.detection.length_validator import LengthValidator
@@ -44,6 +45,7 @@ __all__ = [
     "ScopeCheck",
     "SizeValidator",
     "ContentFilter",
+    "ComplianceCheck",
     "SqlInjectionDetector",
     "XssDetector",
     "FormulaInjectionDetector",
