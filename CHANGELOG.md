@@ -9,8 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **`opentelemetry-api` and `opentelemetry-sdk` floors restored to `>=1.20.0`.** The `>=1.45.2` floor
-  introduced in 1.1.0 made `sap-aegis` impossible to install alongside packages that cap
+- **`opentelemetry-api` and `opentelemetry-sdk` requirement relaxed to `~=1.44`.** The `>=1.45.2`
+  floor introduced in 1.1.0 made `sap-aegis` impossible to install alongside packages that cap
   OpenTelemetry below 1.45, such as `sap-cloud-sdk`. Aegis only creates spans and never parses
   `traceparent` or `tracestate` headers, so the advisories that motivated the floor do not apply to
   it. The lockfile still pins patched versions for development and CI.
